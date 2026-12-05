@@ -69,7 +69,8 @@ class Overview:
                 row.id: row for row in session.scalars(select(Order).where(Order.id.in_(orders)))
             }
             listed: list[TrialOrder] = []
-            for order_id in sorted(orders):
+            # Order numbers are digits: by length first, so that 9999 comes before 10000.
+            for order_id in sorted(orders, key=lambda number: (len(number), number)):
                 row = found.get(order_id)
                 package = row.fulfillment if row is not None else None
                 listed.append(
