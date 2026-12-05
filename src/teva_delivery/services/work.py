@@ -26,7 +26,7 @@ from ..domain.enums import (
     PrintMode,
     ReviewReason,
 )
-from ..domain.errors import ServiceError
+from ..domain.errors import MESSAGES, ServiceError, message_for
 from ..domain.identity import Principal
 from ..domain.ports import PrintCredentials
 from ..persistence.models import Fulfillment, Order, SyncRun, WorkSession
@@ -38,10 +38,11 @@ from .packing import ActionInput, Packing, amount
 from .presenter import Presenter, active_lines, line_facts, progress_of
 from .printing import Printing
 from .records import audit, changed, get_fulfillment, held_by_other, log_event, move
-from .sync import KONIMBO_STAGE_COUNTS
+from .sync import KONIMBO_STAGE_COUNTS, aware
 from .views import (
     ActionResult,
     FulfillmentView,
+    ImportState,
     KonimboQueueCounts,
     KonimboStageCount,
     Position,
@@ -54,6 +55,14 @@ HISTORY_LIMIT = 50
 QUEUE_LIMIT = 300
 # How long an order may sit claimed with nobody acting on it before it is paused for others.
 ABANDONED_AFTER = timedelta(minutes=30)
+# No import has read everything yet, or not for a while: the queue shows what there is.
+IMPORT_PENDING = "import_pending"
+IMPORT_PENDING_MESSAGE = (
+    "ההזמנות עדיין נקראות מקונימבו. מוצג מה שנקרא עד עכשיו, והשאר יופיע בעצמו בדקות הקרובות."
+)
+# How many import rounds may pass without a complete import before the screen says so.
+LATE_AFTER_ROUNDS = 6
+LATE_AFTER = timedelta(minutes=15)
 CLAIMABLE = (
     FulfillmentState.READY,
     FulfillmentState.PAUSED,
@@ -247,8 +256,7 @@ class Work:
         fulfillment.lease_until = now + timedelta(seconds=self.context.settings.lease_seconds)
         fulfillment.skip_reason = None
         log_event(session, fulfillment, EventKind.CLAIMED, actor=actor.id, now=now)
-        if not fulfillment.preparing_sent:
-            self.completion.on_claim(session, fulfillment, actor=actor.id)
+        self.completion.on_claim(session, fulfillment, actor=actor.id)
         changed(session, self.context.events, fulfillment, now)
 
     def _leave(self, session: Session, actor: Principal, fulfillment: Fulfillment) -> None:
@@ -616,6 +624,7 @@ class Work:
                 held_duplicates=held_duplicates or 0,
                 total=sum(by_stage_and_state.values()),
                 konimbo=self._konimbo_counts(session),
+                import_state=self._import_state(session),
                 items=[self.presenter.queue_item(item, actor) for item in rows],
             )
 
@@ -630,6 +639,44 @@ class Work:
                 .group_by(Fulfillment.category, Fulfillment.state)
             )
         }
+
+    def _import_state(self, session: Session) -> ImportState | None:
+        """Whether the queue holds everything the store's listings do: the last import read
+        all of them, and not too long ago. A mode that has just taken over the screens, or
+        one whose import was cut short by the request budget, shows part of the orders until
+        the next import ends, and the screen must say so."""
+        context = self.context
+        if context.providers.store is None:
+            return None
+        runs = (
+            select(SyncRun)
+            .where(SyncRun.kind == "konimbo.import")
+            .order_by(SyncRun.started_at.desc(), SyncRun.id.desc())
+        )
+        last = session.scalars(runs.limit(1)).first()
+        whole = session.scalars(runs.where(SyncRun.outcome == "succeeded").limit(1)).first()
+        complete_at = aware(whole.started_at) if whole is not None else None
+        pending = ImportState(
+            complete=False,
+            code=IMPORT_PENDING,
+            message=IMPORT_PENDING_MESSAGE,
+            complete_at=complete_at,
+        )
+        if last is None:
+            return pending
+        if last.outcome != "succeeded":
+            code = last.error if last.error in MESSAGES else IMPORT_PENDING
+            if code in (IMPORT_PENDING, "konimbo_rate_limited"):
+                # The budget ran out partway: the rest comes with the next import.
+                return pending.model_copy(update={"code": code})
+            return ImportState(
+                complete=False, code=code, message=message_for(code), complete_at=complete_at
+            )
+        interval = context.settings.sync_interval_seconds
+        late = max(LATE_AFTER, timedelta(seconds=interval * LATE_AFTER_ROUNDS))
+        if interval and context.serving() and context.now() - aware(last.started_at) > late:
+            return pending
+        return ImportState(complete=True, complete_at=complete_at)
 
     def _konimbo_counts(self, session: Session) -> KonimboQueueCounts | None:
         if self.context.store_kind not in ("safe", "konimbo"):

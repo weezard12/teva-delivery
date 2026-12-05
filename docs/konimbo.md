@@ -62,7 +62,18 @@ store knows changes the order's state; any other title only adds a line to its h
   by these; a name an admin chose stays, and a stage with a status of its own keeps taking all
   of it.
 - **What the warehouse writes.**
-  - *Preparing* (optional): when packing starts, so the office sees the warehouse has it.
+  - *Packing started* (`status_preparing`, `הודפס למחסן` unless the settings name another
+    status): every order of a package gets it when its packing starts, so the office sees what
+    the warehouse has, as when it moved a batch there by hand. It is written each time packing
+    starts for an order that is in one of the stages (an order that came back from awaiting
+    inventory gets it again), and never twice: an order already in it gets no write, and
+    opening an order again repeats nothing while the earlier write is on its way, was kept in
+    safe mode or failed. An order in the status that sent it to Cargo is not moved back to it.
+    The settings cannot leave it empty (`TEVA_KONIMBO_STATUS_PREPARING` is the server's
+    default); settings saved while it was optional take the default. The settings screen and
+    the list of modes warn (`warnings`) when it is another status than the office's, when the
+    order is sent to Cargo at that moment with another status, and when no order of the real
+    store ever showed the name, which would then only add a line to the history.
   - *Transmit*: the status whose change makes Konimbo's Cargo integration send the order to
     Cargo, set on claim, on completion, or never (see [cargo-and-labels.md](cargo-and-labels.md)).
   - *Awaiting pickup* (`ממתין לאיסוף`): once the label is printed. The order is completed when
@@ -91,7 +102,9 @@ store knows changes the order's state; any other title only adds a line to its h
     send it from the office screen, after a confirmation that says so.
   - *Overtaken.* A job is not sent, and cannot be retried, when a newer write of the same
     order already went through (`job_superseded`): an old "preparing" must not land on top of
-    "awaiting pickup".
+    "awaiting pickup". Nor is a packing-started status sent to an order that is already in
+    the status that sends it to Cargo (the office moved it there meanwhile): moved back, the
+    next status could make Konimbo send it a second time.
 
 ## Packing history
 
@@ -143,6 +156,16 @@ by default, limits it to the orders created in the last days):
   moved there, so they are read only as far back as the oldest order the warehouse is working
   on, and not at all when it works on none.
 - A failed payment keeps an order out of the queue.
+- Safe mode and normal mode keep a copy of the orders each, and only the one on the screens
+  imports. A mode that takes over the screens uses, for its first import, the stage listings
+  the other mode read in the last five minutes (`services/readings.py`) instead of asking
+  Konimbo again from the budget the other one has just spent, so its queue is whole at once.
+  It takes them once, and only from the worker's import: *import now* always reads the store.
+- The queue says whether it is whole (`import_state` of `GET /api/v1/queue`): `complete` is
+  false with a code and a message before a mode's first import has ended, when the last
+  import was cut short or failed, and when no import has succeeded for 15 minutes (or six
+  rounds, whichever is longer) while the mode is on the screens. The screen then says the
+  orders are still being read instead of showing part of them as if they were all.
 - Duplicate orders (same customer, same items, close in time) are grouped and wait for a
   person to decide; nothing is merged automatically, and a matching phone alone is never
   enough. A held order is listed with its group (`GET /duplicates`), never among the queue's
@@ -210,8 +233,9 @@ Konimbo allows 100 requests per 10 minutes per token. The client keeps its own s
 for the rest of the window on a 429. Konimbo pages by 20, so a few hundred open orders take a
 dozen or more requests an import. The import reads a page only while more than 15 requests
 are left, so the writes keep their room, and the worker starts an import only when the budget
-has room for as many requests as the last one took (the import's card shows them,
-`requests`); a listing longer than 50 pages is cut short and the import is `partial`
+has room for as many requests as the last whole one took (the import's card shows them,
+`requests`), this mode's or the other mode's of the same key, and for more than an import
+that was cut short took; a listing longer than 50 pages is cut short and the import is `partial`
 (`konimbo_listing_too_long`). Konimbo's support can raise the page size for a token, which
 divides these requests. Product detail lookups run while at least 10 requests are left, and
 the stock catalog while more than 20 are. Downloading an image from a known URL uses no
@@ -222,7 +246,8 @@ Konimbo API request. The import status on the screen shows the requests left.
 In live mode the warehouse screens serve one of three modes, chosen by an admin on the settings
 screen (`PUT /api/v1/store` with `{"store": "mock"}`, `"safe"` or `"konimbo"`). Each runs with
 a database, a Konimbo client, services and a worker of its own (`services/stores.py`), so their
-orders, jobs and warehouse settings never meet.
+orders and jobs never meet. Safe mode and normal mode work by one set of warehouse settings
+(below); the mock store has its own.
 
 | Mode | Reads | Writes to the store | Cargo and labels | Database |
 | --- | --- | --- | --- | --- |
@@ -268,6 +293,18 @@ orders, jobs and warehouse settings never meet.
   `trial_orders` is normal mode for every order. Its choice answers `waiting_writes`, the
   number of writes that wait in normal mode's database and would then be sent (each is still
   checked against the order first, as above).
+- **A trial by status.** A trial can also take every order that is in the packing-started
+  status in Konimbo (`trial_status`, alone or with `trial_orders`; only the status the settings
+  name as `status_preparing` is accepted, `trial_status_invalid` otherwise, because any other
+  status would open orders nobody chose). An admin moves an order to that status in Konimbo's
+  admin, as the office does by hand; the import finds it there (an order that left its listing
+  is read on its own), it joins the trial (`Stores.admit`, audited as `store.trial_joined`)
+  and is unlocked, and the rest of its packing is done on the screens. Opening it writes
+  nothing, since it is in the status already. An order that joined stays in the trial until
+  the trial ends, also after its status moves on, and the orders that are in the status when
+  the trial starts join at once. Only an order the queue already holds can join: the status
+  also holds orders the office packed by hand before, which the import never brings in.
+  `trial` answers the status next to the orders.
 
 **Choosing.** With no choice recorded, the screens serve the safest mode that runs: safe mode,
 then the mock store, never normal mode while another one runs. The choice is kept in normal
@@ -275,10 +312,12 @@ mode's database, the switch is audited, and every open screen refetches at once;
 keeps it. A choice that cannot be honoured falls back to the safest mode, and the fallback is
 recorded: its mode is gone, it was made before safe mode existed (when "konimbo" meant Konimbo
 without writes), or it was made while safe mode did not run and now it does. A trial is
-recorded as a value of its own (`"store": "trial"` with its orders), so a restart keeps the
-trial, a record whose orders cannot be read falls back to the safest mode, and a version of
-the service from before the trial existed reads it as an unknown mode and falls back too:
-none of them can turn a trial into normal mode for every order. A mode whose
+recorded as a value of its own (`"store": "trial"` with its orders, and its status when it
+has one), so a restart keeps the trial, a record whose orders or status cannot be read falls
+back to the safest mode, and a version of the service from before the trial existed reads it
+as an unknown mode and falls back too (one from before trials by status opens the orders
+recorded so far and no others, or falls back when there are none): none of them can turn a
+trial into normal mode for every order. A mode whose
 database is missing or
 unreachable is left out and shown as unavailable (`database_unavailable`); the others start.
 Only the mode on the screens imports: safe and normal mode share one API key, whose request
@@ -287,8 +326,21 @@ jobs (neither reaches the real store), but normal mode's jobs wait while another
 the screens: a write a person confirmed just before an admin switched, or one the worker
 records by itself (an abandoned order's "awaiting inventory"), goes out only once an admin
 chooses normal mode again. So while safe mode or the mock store is on the screens, nothing at
-all reaches the real Konimbo or Cargo but safe mode's reads. Each mode keeps its own warehouse settings, so the status
-names chosen in safe mode are chosen again in normal mode. `GET /api/v1/info` answers `store`
+all reaches the real Konimbo or Cargo but safe mode's reads.
+
+**Shared settings.** Safe mode and normal mode read the same Konimbo and work by one set of
+warehouse settings (one `RuntimeConfig`, kept in normal mode's database): what the office sets
+up while trying things in safe mode is what normal mode works by, both show the same orders,
+and no name is chosen twice. `GET /api/v1/settings` answers `shared` for them. The mock
+store's statuses are invented, so its settings stay its own. The first start of a version
+that shares them brings the two together once (`services/shared_settings.py`): the shared
+settings are the ones safe mode worked by, with the label printer and the printing choices
+of normal mode (safe mode has no printer). What normal mode had before is kept in
+`runtime_settings.warehouse_before_shared`, safe mode's own row is left as it was, and for
+two weeks the settings screen lists what normal mode had set differently (`replaced`), so a
+change in how it works never goes unseen.
+
+`GET /api/v1/info` answers `store`
 (the mode served now), `stores` (each mode, whether it can be chosen and the settings it
 lacks), each mode's readiness (`konimbo`, `konimbo_safe`, `konimbo_mock`) and
 `confirm_store_writes`. Every warehouse screen says which mode it serves.

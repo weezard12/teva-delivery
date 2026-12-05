@@ -29,6 +29,7 @@ from .providers.workspace_auth import auth_client
 from .services.container import Services, build_services
 from .services.context import Context, Providers
 from .services.events import EventBus
+from .services.shared_settings import bring_together
 from .services.stores import Stores
 
 logger = logging.getLogger("teva_delivery.app")
@@ -88,6 +89,11 @@ def create_app(
             events=bus.for_store("safe"),
             store="safe",
         )
+        # Safe and normal mode read the same Konimbo: they work by one set of settings, and
+        # what one has just read of it the other does not read again.
+        safe_context.runtime = context.runtime
+        safe_context.readings = context.readings
+        safe_context.shares_settings = context.shares_settings = True
         safe = build_services(safe_context)
     stores = Stores(build_services(context), mock, bus, safe=safe)
     # Each store's own (closed at the end): built here rather than passed in by a test.
@@ -115,6 +121,17 @@ def create_app(
                 )
                 stores.drop(stack, "database_unavailable")
         try:
+            if stores.safe is not None:
+                # Once: the settings safe mode worked by become the ones both modes share.
+                try:
+                    bring_together(context.runtime, stores.safe.context.db, context.now())
+                except SQLAlchemyError as error:
+                    # Tried again at the next start; meanwhile both modes work by the
+                    # primary database's settings as they are.
+                    logger.error(
+                        "The modes' settings could not be brought together",
+                        extra={"event": {"error": type(error).__name__}},
+                    )
             for stack in stores.all():
                 refuse_another_store(stack)
             stores.load()

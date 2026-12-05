@@ -204,6 +204,13 @@ def jobs_with(session: Session, fulfillment_id: int, purpose: str) -> list[Job]:
     ]
 
 
+def _moved_on(job: Job) -> bool:
+    """The write reached the store, so an order that is in another status now was moved
+    there since (stock was missing and came back, the office moved it, the write was
+    undone): packed again, it gets the status again."""
+    return job.state == JobState.SUCCEEDED and not job.dry_run
+
+
 class Completion:
     def __init__(self, context: Context) -> None:
         self.context = context
@@ -240,25 +247,53 @@ class Completion:
     # Steps started by packing.
 
     def on_claim(self, session: Session, fulfillment: Fulfillment, *, actor: str) -> None:
-        """Packing started: tell Konimbo, and send to Cargo now if that is the setting."""
+        """Packing started, or started again: every order of the package gets the status of
+        an order being packed, and the order is sent to Cargo now if that is the setting."""
         config = self.context.config()
-        if self._transmit_now(session, fulfillment, config, "claim", actor=actor):
-            # The transmit status also tells the office the warehouse has the order.
-            fulfillment.preparing_sent = True
+        sent_to_cargo: str | None = None
+        if not fulfillment.preparing_sent:
+            if self._transmit_now(session, fulfillment, config, "claim", actor=actor):
+                # The transmit status also tells the office the warehouse has that order.
+                sent_to_cargo = fulfillment.primary_order_id
+        elif config.transmits_at_claim and self.needs_shipment(fulfillment):
+            # Sent when its packing first started: it is not moved back from that status.
+            sent_to_cargo = fulfillment.primary_order_id
+        fulfillment.preparing_sent = True
+        title = config.status_preparing
+        if not title:
             return
-        if config.status_preparing and not fulfillment.preparing_sent:
+        earlier = jobs_with(session, fulfillment.id, PURPOSE_PREPARING)
+        # Already there (set by hand, or by an earlier write), or further along: an order
+        # that was sent to Cargo is never moved back to the start of its packing.
+        there = {title, *config.own_statuses}
+        for order in fulfillment.orders:
+            if order.id == sent_to_cargo or order.status_title in there or not order.in_scope:
+                # Or no longer the warehouse's to move: the import saw it leave the stages.
+                continue
+            written = [job for job in earlier if job.order_id == order.id]
+            if written and not _moved_on(written[-1]):
+                # On its way, kept in safe mode, or failed: a person retries a failed one.
+                # Opening the order again never writes the same thing twice.
+                continue
+            # The first write of the order that leads the package keeps the key it always
+            # had; a later one (the order left the status and is packed again) is counted.
+            first = not written and order.id == fulfillment.primary_order_id
+            key = (
+                f"preparing:{fulfillment.id}"
+                if first
+                else f"preparing:{fulfillment.id}:{order.id}:{len(written) + 1}"
+            )
             store_job(
                 session,
                 self.context,
                 fulfillment,
-                fulfillment.primary_order_id,
+                order.id,
                 purpose=PURPOSE_PREPARING,
-                title=config.status_preparing,
+                title=title,
                 comment="המחסן התחיל לארוז את ההזמנה.",
-                key=f"preparing:{fulfillment.id}",
+                key=key,
                 actor=actor,
             )
-            fulfillment.preparing_sent = True
 
     def _transmit_now(
         self,

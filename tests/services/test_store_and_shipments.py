@@ -78,8 +78,14 @@ def test_a_status_konimbo_does_not_know_is_reported(flaky: Services, clock: Manu
 def test_two_numbers_in_the_history_are_left_to_a_person(
     flaky: Services, clock: ManualClock
 ) -> None:
+    opening = flaky.work.next(DANA).fulfillment
+    assert opening is not None
+    # Packing started: its status is written first, before anything is sent to Cargo.
+    settle(flaky, clock)
     store(flaky).extra_comments = ["מספר משלוח 77712345"]
-    view = packed(flaky)
+    pack_everything(flaky, DANA, opening)
+    act(flaky, DANA, opening.id, Action.COMPLETE_ORDER)
+    view = flaky.work.show(DANA, opening.id)
     settle(flaky, clock)
     shown = flaky.work.show(DANA, view.id)
     assert shown.shipment is None

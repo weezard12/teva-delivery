@@ -23,6 +23,8 @@ _SERVICE_KEY = re.compile(r"[!-~]{32,512}")
 MIN_SYNC_INTERVAL = 30
 
 KONIMBO_URL = "https://api.konimbo.co.il/v1"
+# The office's status for an order the warehouse has taken to pack ("printed for the warehouse").
+PACKING_STATUS = "הודפס למחסן"
 SQLITE_FILES = {
     "demo": "delivery.sqlite3",
     "konimbo": "delivery.sqlite3",
@@ -126,8 +128,11 @@ class Settings(BaseSettings):
     konimbo_match_regular: str = "שליח"
     konimbo_status_self_pickup: str = "הזמנה חדשה"
     konimbo_match_self_pickup: str = "איסוף עצמי בתיאום מראש בלבד"
-    # Optional: set when packing starts, so the office sees that the warehouse has the order.
-    konimbo_status_preparing: str = ""
+    # The status of an order that is being packed: written to every order of a package when
+    # its packing starts, so the office sees that the warehouse has it. An order someone moved
+    # to this status by hand stays the warehouse's. Empty: nothing is written (the settings
+    # screen then warns).
+    konimbo_status_preparing: str = PACKING_STATUS
     # The status whose change makes Konimbo's Cargo integration send the order to Cargo, and
     # when the service sets it: when packing starts, when packing ends, or never (the office
     # does it). It may be the awaiting pickup status itself.

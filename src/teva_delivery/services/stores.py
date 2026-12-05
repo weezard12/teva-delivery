@@ -28,12 +28,13 @@ the screens serve the safest mode: safe mode, then the mock store.
 Normal mode can be chosen as a trial: for a few named orders, one package, while every other
 order stays locked and untouched (``services/trial.py``). A trial is recorded under a name of
 its own (``trial``), so a version of the service that knows no trials falls back to the safest
-mode instead of opening normal mode for every order.
+mode instead of opening normal mode for every order. A trial can also take every order that is
+in the status of an order being packed: those join it as the import finds them (``admit``).
 """
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Literal
 
 from ..domain.errors import ServiceError
@@ -72,9 +73,15 @@ class Stores:
         self.safe = safe
         self.events = events
         self._lock = threading.Lock()
+        # One change of the choice at a time (a switch, or orders joining a trial), so what is
+        # recorded is never older than what is served.
+        self._changing = threading.Lock()
         self._active = primary
         # Normal mode on trial: the only orders it works on. None: no trial.
         self._trial: frozenset[str] | None = None
+        # The trial also takes every order found in this Konimbo status. None: only the
+        # orders an admin named.
+        self._trial_status: str | None = None
         # Stores that could not start (their database), by kind, with the reason.
         self.unavailable: dict[str, str] = {}
         for stack in self.all():
@@ -84,6 +91,8 @@ class Stores:
         if primary.context.store_kind == "konimbo":
             primary.context.normal_mode = self.switchable
             primary.context.trial = self.trial_orders
+            primary.context.trial_status = self.trial_status
+            primary.context.admit = self.admit
 
     def _serving(self, stack: Services) -> Callable[[], bool]:
         def serving() -> bool:
@@ -102,6 +111,33 @@ class Stores:
         """The orders normal mode is on trial for; ``None`` when it is not on trial."""
         with self._lock:
             return self._trial
+
+    def trial_status(self) -> str | None:
+        """The Konimbo status whose orders join the trial; ``None``: there is none."""
+        with self._lock:
+            return self._trial_status if self._trial is not None else None
+
+    def admit(self, orders: Iterable[str]) -> None:
+        """Orders found in the trial's status join the trial, and stay in it."""
+        with self._changing:
+            with self._lock:
+                on_trial, status = self._trial, self._trial_status
+            if on_trial is None or status is None:
+                return
+            joined = frozenset(order for order in orders if trial.ORDER_ID.fullmatch(order))
+            joined -= on_trial
+            if not joined:
+                return
+            on_trial |= joined
+            self._record(SYSTEM_ACTOR, "konimbo", "store.trial_joined", on_trial, status)
+            with self._lock:
+                self._trial = on_trial
+        logger.info(
+            "Orders in the trial's status joined the trial of normal mode",
+            extra={"event": {"joined": len(joined), "trial_orders": len(on_trial)}},
+        )
+        # The screens show which orders are open now.
+        self.events.publish({"type": "store", "active": "konimbo"})
 
     def drop(self, stack: Services, reason: str) -> None:
         """A store that cannot start (its database is missing) is left out; the rest run."""
@@ -147,15 +183,16 @@ class Stores:
             row = session.get(RuntimeSetting, ACTIVE_KEY)
             value = dict(row.value) if row is not None else {}
         recorded = value.get("store")
-        on_trial = self._recorded_trial(value)
+        found = self._recorded_trial(value)
         # A trial is normal mode; one whose orders cannot be read is not honoured at all,
         # rather than opened for every order.
-        wanted = "konimbo" if recorded == TRIAL and on_trial else recorded
+        wanted = "konimbo" if recorded == TRIAL and found is not None else recorded
         chosen = wanted if self._honoured(value) else None
         if not isinstance(chosen, str) or not self.allowed(chosen):
             chosen = next((store for store in SAFEST_FIRST if self.allowed(store)), None)
         if chosen != wanted:
-            on_trial = None
+            found = None
+        on_trial, status = found if found is not None else (None, None)
         if recorded is not None and (chosen != wanted or "safe" not in value):
             # The choice is not honoured: its mode is gone, or it was made before safe mode
             # existed (when "konimbo" meant Konimbo without writes, and before safe mode was
@@ -167,21 +204,29 @@ class Stores:
                     extra={"event": {"store": chosen, "was": recorded}},
                 )
             if chosen is not None:
-                self._record(SYSTEM_ACTOR, chosen, "store.fallback", on_trial)
+                self._record(SYSTEM_ACTOR, chosen, "store.fallback", on_trial, status)
         target = self.stack_for(chosen) if chosen else None
         with self._lock:
             self._active = target or self.primary
-            self._trial = on_trial if target is self.primary and chosen == "konimbo" else None
+            normal = target is self.primary and chosen == "konimbo"
+            self._trial = on_trial if normal else None
+            self._trial_status = status if normal else None
 
-    def _recorded_trial(self, value: dict[str, object]) -> frozenset[str] | None:
-        """The orders of a recorded trial; ``None`` when the choice is not a (readable) trial."""
+    def _recorded_trial(self, value: dict[str, object]) -> tuple[frozenset[str], str | None] | None:
+        """The orders of a recorded trial, and the status whose orders join it (``None``: only
+        those named). ``None`` when the choice is not a (readable) trial."""
         if value.get("store") != TRIAL:
             return None
         orders = value.get("orders")
         if not isinstance(orders, list) or not all(isinstance(order, str) for order in orders):
             return None
+        status = value.get("status")
+        if status is not None and (not isinstance(status, str) or not status.strip()):
+            return None
         try:
-            return trial.parse(orders)
+            if status is None:
+                return trial.parse(orders), None
+            return trial.recorded(orders), status
         except ServiceError:
             return None
 
@@ -198,35 +243,64 @@ class Stores:
         return not (self.safe is not None and value["safe"] is False)
 
     def switch(
-        self, actor: Principal, store: Switchable, *, trial_orders: list[str] | None = None
+        self,
+        actor: Principal,
+        store: Switchable,
+        *,
+        trial_orders: list[str] | None = None,
+        trial_status: str | None = None,
     ) -> InfoView:
         """Make the screens serve ``store``. Open screens refetch everything at once.
 
-        With ``trial_orders`` normal mode is opened for those orders only; without, for every
-        order (which also ends a trial).
+        With ``trial_orders`` normal mode is opened for those orders only, and with
+        ``trial_status`` for every order that is in that Konimbo status (the status of an
+        order being packed), now or later in the trial; without either, for every order
+        (which also ends a trial).
         """
         if not actor.admin:
             raise ServiceError("admin_required")
         if not self.switchable():
             raise ServiceError("store_switch_unavailable")
         on_trial: frozenset[str] | None = None
-        if trial_orders is not None:
+        status: str | None = None
+        if trial_orders is not None or trial_status is not None:
             if store != "konimbo":
                 raise ServiceError("trial_needs_normal_mode")
-            on_trial = trial.parse(trial_orders)
+            if trial_status is not None:
+                status = self._packing_status(trial_status)
+            on_trial = trial.parse(trial_orders or [], optional=status is not None)
         target = self.stack_for(store)
         if target is None or not self.allowed(store):
             raise ServiceError("store_unavailable")
-        self._record(actor.id, store, "store.switched", on_trial)
-        with self._lock:
-            self._active = target
-            self._trial = on_trial
+        with self._changing:
+            self._record(actor.id, store, "store.switched", on_trial, status)
+            with self._lock:
+                self._active = target
+                self._trial = on_trial
+                self._trial_status = status
         logger.info(
             "The screens now serve another store",
-            extra={"event": {"store": store, "trial_orders": len(on_trial or ())}},
+            extra={
+                "event": {
+                    "store": store,
+                    "trial_orders": len(on_trial or ()),
+                    "trial_by_status": status is not None,
+                }
+            },
         )
+        if status is not None:
+            # The orders that are in the status already join at once.
+            self.primary.sync.admit_to_trial()
         self.events.publish({"type": "store", "active": store})
         return self.info()
+
+    def _packing_status(self, wanted: str) -> str:
+        """The status whose orders a trial takes: only the one normal mode gives an order that
+        is being packed, which is also the one it keeps in the warehouse's hands."""
+        status = self.primary.context.config().status_preparing
+        if not status or wanted.strip() != status:
+            raise ServiceError("trial_status_invalid")
+        return status
 
     def reset_mock(self, actor: Principal, options: MockOrderOptions) -> MockResetView:
         """Start the mock store over with new orders (admins); every screen refetches."""
@@ -239,7 +313,12 @@ class Stores:
         return result
 
     def _record(
-        self, actor: str, store: str, action: str, on_trial: frozenset[str] | None = None
+        self,
+        actor: str,
+        store: str,
+        action: str,
+        on_trial: frozenset[str] | None = None,
+        status: str | None = None,
     ) -> None:
         context = self.primary.context
         now = context.now()
@@ -248,6 +327,8 @@ class Stores:
         value: dict[str, object] = {"store": store, "safe": self.safe is not None}
         if on_trial is not None:
             value = {**value, "store": TRIAL, "orders": sorted(on_trial)}
+            if status is not None:
+                value["status"] = status
         with context.db.session(write=True) as session:
             row = session.get(RuntimeSetting, ACTIVE_KEY, with_for_update=True)
             if row is None:
@@ -261,6 +342,8 @@ class Stores:
             details: dict[str, Any] = {"store": store}
             if on_trial is not None:
                 details["trial_orders"] = sorted(on_trial)
+                if status is not None:
+                    details["trial_status"] = status
             audit(session, action, actor=actor, now=now, **details)
 
     def info(self) -> InfoView:
@@ -271,6 +354,7 @@ class Stores:
             return info
         konimbo = self.primary.overview.store_readiness()
         on_trial = self.trial_orders() if active is self.primary else None
+        status = self.trial_status() if on_trial is not None else None
         return info.model_copy(
             update={
                 "konimbo": konimbo,
@@ -278,7 +362,9 @@ class Stores:
                 "konimbo_mock": self._readiness("mock"),
                 "store_switch": True,
                 "stores": [self._choice(store) for store in SWITCHABLE],
-                "trial": self.primary.overview.trial(on_trial) if on_trial is not None else None,
+                "trial": self.primary.overview.trial(on_trial, status)
+                if on_trial is not None
+                else None,
             }
         )
 
@@ -304,13 +390,16 @@ class Stores:
                 missing.append("TEVA_KONIMBO_TOKEN")
             elif store == "safe" and self.safe is None:
                 missing.append("TEVA_KONIMBO_SAFE_DATABASE")
+        stack = self.stack_for(store)
         return StoreChoice(
             store=store,
             available=self.allowed(store),
-            active=self.stack_for(store) is self.active(),
+            active=stack is self.active(),
             missing=missing,
             note=note,
             waiting_writes=self.primary.overview.waiting_writes()
             if store == "konimbo" and self.allowed(store)
             else 0,
+            packing_status=stack.context.config().status_preparing if stack is not None else "",
+            warnings=stack.overview.packing_warnings() if stack is not None else [],
         )

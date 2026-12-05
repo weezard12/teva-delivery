@@ -17,12 +17,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from teva_delivery.core.clock import ManualClock
+from teva_delivery.core.config import PACKING_STATUS
 from teva_delivery.domain.enums import Action, FulfillmentState, JobKind, JobState, PrintMode
 from teva_delivery.domain.errors import ServiceError
 from teva_delivery.domain.identity import Principal
 from teva_delivery.domain.ports import StoreOrder
 from teva_delivery.persistence.database import Database
-from teva_delivery.persistence.models import Fulfillment, Job
+from teva_delivery.persistence.models import Fulfillment, Job, Order, RuntimeSetting
 from teva_delivery.providers.demo import DemoStore
 from teva_delivery.providers.factory import build_providers
 from teva_delivery.services import history
@@ -31,8 +32,10 @@ from teva_delivery.services.container import Services, build_services
 from teva_delivery.services.context import Context, Providers
 from teva_delivery.services.packing import ActionInput
 from teva_delivery.services.records import enqueue
+from teva_delivery.services.shared_settings import BEFORE_KEY, bring_together, replaced
 from teva_delivery.services.sync import Sync
 from teva_delivery.services.views import ActionResult
+from teva_delivery.services.warehouse_config import SETTINGS_KEY
 
 from ..support import ADMIN, DANA, act, make_settings, pack_everything, settle
 
@@ -181,13 +184,20 @@ def test_a_request_sent_twice_at_the_same_moment_is_applied_once(postgres: Servi
         for thread in threads:
             thread.start()
         deadline = time.monotonic() + 10
-        waiting = text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
-        with postgres.context.db.engine.connect() as watcher:
+        waiting = text(
+            "SELECT count(*) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        # PostgreSQL keeps the first activity snapshot for the life of a transaction.
+        with postgres.context.db.engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT"
+        ) as watcher:
             while watcher.execute(waiting).scalar() != 2:
                 assert time.monotonic() < deadline, "the two requests never queued for the order"
                 time.sleep(0.05)
     for thread in threads:
         thread.join(30)
+    assert len(answers) == len(threads), answers
     assert all(isinstance(answer, ActionResult) and answer.ok for answer in answers), answers
     shown = postgres.work.show(DANA, view.id)
     confirmed = next(entry for entry in shown.lines if entry.id == line.id)
@@ -288,3 +298,76 @@ def test_a_trial_of_normal_mode_on_postgresql(postgres: Services, clock: ManualC
         chosen_order: (chosen.id, postgres.work.show(DANA, view.id).state),
         "999999": (None, None),
     }
+
+
+def test_a_trial_by_status_on_postgresql(postgres: Services) -> None:
+    """The orders the import knows in the trial's status join it; the rest stay locked."""
+    context = postgres.context
+    context.store = "konimbo"
+    context.normal_mode = lambda: True
+    joined: set[str] = set()
+    context.trial = lambda: frozenset(joined)
+    context.trial_status = lambda: PACKING_STATUS
+    context.admit = joined.update
+    postgres.sync.admit_to_trial()
+    assert joined == set()
+    assert not [item for item in postgres.work.queue(DANA).items if not item.locked]
+    ready = [
+        item for item in postgres.work.queue(DANA).items if item.state is FulfillmentState.READY
+    ]
+    moved, left = ready[0].order_ids[0], ready[1].order_ids[0]
+    with context.db.session(write=True) as session:
+        # As the import records an order the office moved to the status in Konimbo, and one
+        # that left the warehouse's hands in that status.
+        for order_id, in_scope in ((moved, True), (left, False)):
+            order = session.get(Order, order_id)
+            assert order is not None
+            order.status_title = PACKING_STATUS
+            order.in_scope = in_scope
+    postgres.sync.admit_to_trial()
+    assert joined == {moved}
+    assert [item.order_ids for item in postgres.work.queue(DANA).items if not item.locked] == [
+        [moved]
+    ]
+    view = postgres.work.next(DANA).fulfillment
+    assert view is not None and [order.id for order in view.orders] == [moved]
+
+
+def test_the_modes_settings_are_brought_together_on_postgresql(
+    empty: Services, tmp_path: Path, clock: ManualClock
+) -> None:
+    """The carry-over's own writes: the shared row, the one kept aside and the marker."""
+    runtime = empty.context.runtime
+    base = runtime.defaults.model_dump(mode="json")
+    runtime.update(
+        {"status_urgent": "שם ישן", "label_printer_id": "zebra-1"}, actor="yossi", now=clock()
+    )
+    safe = Database(tmp_path / "safe.sqlite3")
+    try:
+        safe.migrate()
+        with safe.session(write=True) as session:
+            session.add(
+                RuntimeSetting(
+                    key=SETTINGS_KEY,
+                    value={**base, "status_urgent": "דחוף מאוד"},
+                    updated_at=clock(),
+                    updated_by="dana",
+                )
+            )
+        assert bring_together(runtime, safe, clock()) is True
+        config = runtime.current()
+        assert (config.status_urgent, config.label_printer_id) == ("דחוף מאוד", "zebra-1")
+        assert runtime.updated() is not None and runtime.updated()[1] == "dana"  # type: ignore[index]
+        assert [(item.field, item.was) for item in replaced(runtime, clock())] == [
+            ("status_urgent", "שם ישן")
+        ]
+        with empty.context.db.session() as session:
+            kept = session.get(RuntimeSetting, BEFORE_KEY)
+            assert kept is not None and kept.value["status_urgent"] == "שם ישן"
+            assert kept.updated_by == "yossi"
+        # Once: a second start changes nothing, whatever safe mode's own row says by then.
+        runtime.update({"status_urgent": "דחוף עכשיו"}, actor="dana", now=clock())
+        assert bring_together(runtime, safe, clock()) is False
+        assert runtime.current().status_urgent == "דחוף עכשיו"
+    finally:
+        safe.dispose()

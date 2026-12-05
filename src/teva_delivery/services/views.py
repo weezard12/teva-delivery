@@ -18,6 +18,7 @@ from ..domain.enums import (
     ShipmentState,
     ShippingProfile,
 )
+from .warehouse_config import SettingsWarning
 
 
 class LineView(BaseModel):
@@ -198,6 +199,21 @@ class KonimboQueueCounts(BaseModel):
     stages: list[KonimboStageCount]
 
 
+class ImportState(BaseModel):
+    """Whether the queue holds everything the store's listings do.
+
+    Not when the last import could not read all of them (the request budget ran out, the
+    store did not answer), or when none has finished in this database yet: the queue then
+    shows what was read so far, and the screen says so."""
+
+    complete: bool
+    # Why not: the last import's error code, or "import_pending" before the first one ends.
+    code: str | None = None
+    message: str | None = None
+    # When the last import that read everything began.
+    complete_at: datetime | None = None
+
+
 class QueueView(BaseModel):
     counts: list[QueueCount]
     awaiting_inventory: int
@@ -208,6 +224,8 @@ class QueueView(BaseModel):
     held_duplicates: int = 0
     total: int
     konimbo: KonimboQueueCounts | None = None
+    # ``None``: this store is not imported from (no store is connected).
+    import_state: ImportState | None = None
     items: list[QueueItem]
 
 
@@ -392,6 +410,10 @@ class StoreChoice(BaseModel):
     # Normal mode: writes recorded earlier that still wait in its database. They are sent
     # when normal mode is chosen for every order (each checked against the order first).
     waiting_writes: int = 0
+    # The status this mode gives an order when its packing starts ("" when it gives none or
+    # is not running), and what an admin should know about it before choosing the mode.
+    packing_status: str = ""
+    warnings: list[SettingsWarning] = Field(default_factory=list)
 
 
 class TrialOrder(BaseModel):
@@ -406,6 +428,8 @@ class TrialView(BaseModel):
     """Normal mode on trial: the only orders that can be opened and written to."""
 
     orders: list[TrialOrder]
+    # Every order found in this Konimbo status joins the trial. ``None``: only those named.
+    status: str | None = None
 
 
 class InfoView(BaseModel):

@@ -21,9 +21,10 @@ from ..persistence.models import Job, Order, StatusOption, SyncRun
 from .context import Context
 from .presenter import job_view
 from .records import audit
+from .shared_settings import ReplacedSetting, replaced
 from .sync import Sync
 from .views import InfoView, Readiness, SyncRunView, SyncView, TrialOrder, TrialView
-from .warehouse_config import WarehouseConfig
+from .warehouse_config import SettingsWarning, WarehouseConfig, packing_warnings
 
 RECENT_RUNS = 20
 LISTED_JOBS = 50
@@ -43,6 +44,12 @@ class SettingsView(BaseModel):
     updated_at: str | None
     updated_by: str | None
     status_options: list[StatusOptionView]
+    # What an admin should look at, for example a packing status that is not the office's.
+    warnings: list[SettingsWarning] = []
+    # Safe mode and normal mode work by these same settings: a change here is a change there.
+    shared: bool = False
+    # What normal mode had set differently before the two modes shared their settings.
+    replaced: list[ReplacedSetting] = []
 
 
 def run_view(row: SyncRun) -> SyncRunView:
@@ -62,7 +69,7 @@ class Overview:
         self.context = context
         self.sync = sync
 
-    def trial(self, orders: frozenset[str]) -> TrialView:
+    def trial(self, orders: frozenset[str], status: str | None = None) -> TrialView:
         """The orders of a trial of normal mode, and where each stands once imported."""
         with self.context.db.session() as session:
             found = {
@@ -80,7 +87,7 @@ class Overview:
                         state=FulfillmentState(package.state) if package is not None else None,
                     )
                 )
-            return TrialView(orders=listed)
+            return TrialView(orders=listed, status=status)
 
     def waiting_writes(self) -> int:
         """Writes to the real store recorded in this store's database that were not sent yet:
@@ -238,7 +245,21 @@ class Overview:
             updated_at=updated[0].isoformat() if updated else None,
             updated_by=updated[1] if updated else None,
             status_options=options,
+            warnings=self.packing_warnings(),
+            shared=context.shares_settings,
+            replaced=replaced(context.runtime, context.now()) if context.shares_settings else [],
         )
+
+    def packing_warnings(self) -> list[SettingsWarning]:
+        """Whether an order being packed gets the status the office expects ("הודפס למחסן"),
+        and whether the store has shown that name. Only the real store's names are checked:
+        the mock and demo stores take any."""
+        context = self.context
+        known: frozenset[str] | None = None
+        if context.store_kind in ("safe", "konimbo"):
+            with context.db.session() as session:
+                known = frozenset(session.scalars(select(StatusOption.title))) or None
+        return packing_warnings(context.config(), context.runtime.packing_status, known)
 
     def update_settings(self, actor: Principal, changes: dict[str, Any]) -> SettingsView:
         if not actor.admin:

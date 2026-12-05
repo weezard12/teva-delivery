@@ -33,7 +33,9 @@ teva-frontend (warehouse module) ──/services/delivery/──▶ teva-deliver
   In live mode up to three stores run side by side, the modes an admin chooses between: the
   mock Konimbo store (`TEVA_KONIMBO_MOCK_URL`), safe mode (the real Konimbo through a
   read-only client) and normal mode. Each has its own database, providers, services and
-  worker, and the screens serve the one an admin chose. In normal mode a request that would
+  worker, and the screens serve the one an admin chose. Safe mode and normal mode read the
+  same Konimbo, so they share the warehouse settings (`shared_settings`) and what the one on
+  the screens last read of the store (`readings`). In normal mode a request that would
   write to the store is rolled back until the person confirms it (`confirmation`;
   `docs/konimbo.md`, "The three modes").
 - `api/`: FastAPI routers, the request-ID middleware and the error handlers.
@@ -98,6 +100,9 @@ the history of every order is kept.
   (`services/trial.py`). Every other order is locked at five places, each enough by itself:
   claiming and "next order", writing a job, shipments and labels, the worker, and the Konimbo
   client, which refuses a write to an order outside the trial before it leaves the process.
+  A trial can also take every order that is in the packing-started status in Konimbo: an
+  order the import finds there joins the trial's orders and stays, so the same five checks
+  hold for it.
 
 ## Live updates
 

@@ -104,11 +104,15 @@ def switch(
     token: str = ADMIN_TOKEN,
     *,
     trial: list[str] | None = None,
+    status: str | None = None,
 ) -> tuple[int, Any]:
-    """The answer's status and body. ``trial``: normal mode for these orders only."""
+    """The answer's status and body. ``trial``: normal mode for these orders only; ``status``:
+    for every order that is in this Konimbo status."""
     body: dict[str, Any] = {"store": store}
     if trial is not None:
         body["trial_orders"] = trial
+    if status is not None:
+        body["trial_status"] = status
     response = client.put("/api/v1/store", json=body, headers=headers(token))
     return response.status_code, response.json()
 

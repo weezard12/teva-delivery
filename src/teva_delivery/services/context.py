@@ -16,6 +16,7 @@ from ..domain.ports import (
 )
 from ..persistence.database import Database
 from .events import EventBus
+from .readings import SharedReadings
 from .warehouse_config import RuntimeConfig, WarehouseConfig
 
 
@@ -49,6 +50,16 @@ class Context:
     # Normal mode on trial: the orders it may work on and write to, the only ones. ``None``:
     # no such limit. Set by ``Stores``.
     trial: Callable[[], frozenset[str] | None] = lambda: None
+    # The trial takes every order in this Konimbo status, as the import finds them there
+    # (``admit`` adds them). ``None``: only the orders an admin named. Set by ``Stores``.
+    trial_status: Callable[[], str | None] = lambda: None
+    admit: Callable[[Iterable[str]], None] = lambda orders: None
+    # What this mode shares with the other mode of the same Konimbo token (safe and normal
+    # mode): the listings just read and what an import costs. Its own, unless ``create_app``
+    # gives two modes the same one.
+    readings: SharedReadings = field(default_factory=SharedReadings)
+    # Safe and normal mode work by one set of settings (``services/shared_settings.py``).
+    shares_settings: bool = False
     runtime: RuntimeConfig = field(init=False)
 
     def __post_init__(self) -> None:
