@@ -58,6 +58,7 @@ from ..persistence.models import (
 from ..providers.product_images import download
 from .completion import OWN_MARKER, PURPOSE_INVENTORY, jobs_with
 from .context import Context
+from .duplicates import dismiss_settled
 from .records import audit, changed, log_event, move
 from .warehouse_config import WarehouseConfig
 
@@ -791,6 +792,8 @@ class Sync:
     # Duplicate orders.
 
     def _duplicates(self, session: Session, config: WarehouseConfig) -> int:
+        # Groups whose orders already went their own way first: what they held is released.
+        dismiss_settled(session, self.context)
         now = self.context.now()
         since = now - DUPLICATE_LOOKBACK
         orders = session.scalars(select(Order).where(Order.store_created_at >= since)).all()
