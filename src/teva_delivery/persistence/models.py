@@ -101,6 +101,13 @@ class Order(Base):
     origin_status: Mapped[str | None] = mapped_column(String(200), default=None)
     # Whether the order is still in one of the statuses the warehouse imports.
     in_scope: Mapped[bool] = mapped_column(Boolean, default=True)
+    # The shipping address check (services/addresses.py): its level (AddressLevel), what it
+    # found, and what a person decided (AddressDecision) with who, when and for which version
+    # of the address.
+    address_level: Mapped[str | None] = mapped_column(String(20), default=None)
+    address_check: Mapped[dict[str, Any] | None] = mapped_column(default=None)
+    address_decision: Mapped[str | None] = mapped_column(String(30), default=None, index=True)
+    address_review: Mapped[dict[str, Any] | None] = mapped_column(default=None)
 
     fulfillment: Mapped[Fulfillment | None] = relationship(back_populates="orders")
 

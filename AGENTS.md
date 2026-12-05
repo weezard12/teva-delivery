@@ -15,14 +15,16 @@ and teva-printer (labels). Start with `docs/architecture.md`; `README.md` lists 
 - `src/teva_delivery/core/` - settings (`TEVA_*`, `config.py`), logging, the log book (what
   the admins' log screen reads, `logbook.py`), the clock.
 - `src/teva_delivery/domain/` - pure rules, no I/O: the Hebrew parser (`hebrew/`), notes,
-  addresses, duplicates, packing transitions, error codes with their Hebrew messages
+  addresses, the shipping address check (`address_check.py`, `places.py`), duplicates, packing
+  transitions, error codes with their Hebrew messages
   (`errors.py`), provider ports (`ports.py`).
 - `src/teva_delivery/persistence/` - models and Alembic migrations (`migrations/versions/`).
 - `src/teva_delivery/providers/` - Konimbo, Cargo, teva-printer, workspace sign-in, speech,
-  Claude, and the demo providers; `factory.py` builds what the settings configure.
+  Claude, the official city and street lists (`places.py`, data.gov.il), and the demo
+  providers; `factory.py` builds what the settings configure.
 - `src/teva_delivery/services/` - the use cases (`work`, `packing`, `voice`, `completion`,
-  `shipments`, `printing`, `jobs`, `sync`, `stock`, `duplicates`, `aliases`, `overview`,
-  `worker`), `container.py`, which wires them, `stores.py`: the three Konimbo modes (the mock
+  `shipments`, `printing`, `jobs`, `sync`, `stock`, `duplicates`, `aliases`, `addresses`,
+  `overview`, `worker`), `container.py`, which wires them, `stores.py`: the three Konimbo modes (the mock
   store, safe mode, normal mode), each with its own database and services, and the one the
   screens serve, `confirmation.py`: normal mode's confirmation before a write to the real
   store, `trial.py`: normal mode limited to chosen orders, `shared_settings.py`: the one set
@@ -66,7 +68,11 @@ SQLite and PostgreSQL.
   (`job_superseded`). A Cargo create or a label print whose answer was lost becomes `uncertain`
   and is never repeated without a person.
 - **Only documented provider endpoints.** Konimbo API v1 and Cargo API v2 as `docs/konimbo.md`
-  and `docs/cargo-and-labels.md` describe them. Do not add an endpoint without a source.
+  and `docs/cargo-and-labels.md` describe them, and data.gov.il's CKAN API as
+  `docs/addresses.md` does. Do not add an endpoint without a source.
+- **A shipping address warning never holds an order by itself.** The address check flags; only
+  a person's "contact the customer" mark holds a package (`require_address_clear`), and no
+  address is sent anywhere to be checked.
 - **Never a label of our own.** Labels are Cargo's PDF, checked by `label_matches` against the
   shipment number before printing. A shipment number belongs to one packing unit.
 - **Never merge orders automatically.** Duplicates go to the review; a phone match alone is

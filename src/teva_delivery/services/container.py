@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from ..domain.enums import JobKind
+from .addresses import Addresses
 from .aliases import Aliases
 from .completion import Completion
 from .context import Context
@@ -18,6 +19,10 @@ from .sync import Sync
 from .voice import Voice
 from .work import Work
 from .worker import Task, Worker, purge
+
+# How often the worker asks whether the address lists are due and checks open orders again
+# when a new edition came; the lists themselves are read every few days at most.
+ADDRESS_LISTS_SECONDS = 600
 
 
 @dataclass(slots=True)
@@ -37,6 +42,7 @@ class Services:
     aliases: Aliases
     overview: Overview
     worker: Worker
+    addresses: Addresses
 
 
 def build_services(context: Context) -> Services:
@@ -50,6 +56,7 @@ def build_services(context: Context) -> Services:
     voice = Voice(context, work, presenter)
     sync = Sync(context)
     stock = Stock(context, sync)
+    addresses = Addresses(context)
     settings = context.settings
     worker = Worker(
         context,
@@ -79,6 +86,14 @@ def build_services(context: Context) -> Services:
                 shipments.sync_statuses,
                 when=lambda: context.serving(),
             ),
+            # The official address lists: read again when due (in the background); open
+            # orders are checked again once a new edition is in use.
+            Task(
+                "address.lists",
+                ADDRESS_LISTS_SECONDS,
+                addresses.refresh_lists,
+                when=lambda: context.serving(),
+            ),
             Task("work.pause_abandoned", 300, work.pause_abandoned),
             Task("purge", 3600, lambda: purge(context)),
         ],
@@ -99,4 +114,5 @@ def build_services(context: Context) -> Services:
         aliases=Aliases(context),
         overview=Overview(context, sync),
         worker=worker,
+        addresses=addresses,
     )

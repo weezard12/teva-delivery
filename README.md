@@ -66,5 +66,6 @@ warehouse settings. "The three modes" in
 - [docs/konimbo.md](docs/konimbo.md): the Konimbo API calls used, statuses and the import.
 - [docs/cargo-and-labels.md](docs/cargo-and-labels.md): shipments, the shipment number, labels.
 - [docs/voice.md](docs/voice.md): speech recognition, the Hebrew parser and the AI fallback.
+- [docs/addresses.md](docs/addresses.md): the shipping address check, the official lists and what a person decides.
 - [docs/operations.md](docs/operations.md): settings, deployment, going live step by step.
 - [docs/open-questions.md](docs/open-questions.md): what still needs an answer.
