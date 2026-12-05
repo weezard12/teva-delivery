@@ -40,8 +40,12 @@ def test_the_import_sorts_orders_into_categories(ready: Services) -> None:
         Category.REGULAR: 2,
         Category.SELF_PICKUP: 1,
     }
-    # The two identical orders placed half an hour apart wait for a person.
-    assert queue.review == 2
+    # The two identical orders placed half an hour apart wait for a person, with their group
+    # and apart from the queue.
+    assert (queue.held_duplicates, queue.review) == (2, 0)
+    held = {order.id for order in ready.duplicates.reviews()[0].orders}
+    assert len(held) == 2
+    assert not held & {order for item in queue.items for order in item.order_ids}
 
 
 def test_an_order_goes_from_packing_to_pickup(ready: Services, clock: ManualClock) -> None:

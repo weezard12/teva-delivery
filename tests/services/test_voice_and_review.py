@@ -1,11 +1,13 @@
 """Voice commands, the AI fallback, duplicate review and following Konimbo."""
 
 import pytest
+from sqlalchemy import select
 
 from teva_delivery.core.clock import ManualClock
-from teva_delivery.domain.enums import FulfillmentState, ReviewDecision
+from teva_delivery.domain.enums import FulfillmentState, ReviewDecision, ReviewStatus
 from teva_delivery.domain.errors import ServiceError
 from teva_delivery.domain.ports import ProposedAction
+from teva_delivery.persistence.models import DuplicateReview
 from teva_delivery.providers.demo import DemoStore
 from teva_delivery.services.container import Services
 from teva_delivery.services.views import FulfillmentView, VoiceResult
@@ -180,6 +182,142 @@ def demo_store(services: Services) -> DemoStore:
     found = services.context.providers.store
     assert isinstance(found, DemoStore)
     return found
+
+
+def queued(services: Services) -> set[str]:
+    return {order for item in services.work.queue(DANA).items for order in item.order_ids}
+
+
+def review_status(services: Services, review_id: int) -> str:
+    with services.context.db.session() as session:
+        review = session.get(DuplicateReview, review_id)
+        assert review is not None
+        return review.status
+
+
+def test_orders_a_group_holds_wait_with_it_apart_from_the_queue(services: Services) -> None:
+    services.sync.run()
+    review = services.duplicates.reviews()[0]
+    grouped = {order.id for order in review.orders}
+    queue = services.work.queue(DANA)
+    assert not grouped & queued(services)
+    assert queue.held_duplicates == len(grouped) == 2
+    assert queue.review == 0
+    assert not any(order.locked for order in review.orders)
+    services.duplicates.decide(DANA, review.id, ReviewDecision.KEEP_SEPARATE)
+    assert grouped <= queued(services)
+    assert services.work.queue(DANA).held_duplicates == 0
+
+
+def test_a_group_whose_order_the_office_cancelled_is_dismissed(
+    services: Services, clock: ManualClock
+) -> None:
+    services.sync.run()
+    review = services.duplicates.reviews()[0]
+    extra = next(order.id for order in review.orders if order.suspect)
+    kept = next(order.id for order in review.orders if not order.suspect)
+    clock.advance(60)
+    services.sync.run()
+    # Nothing changed: the group still waits for a person.
+    assert [found.id for found in services.duplicates.reviews()] == [review.id]
+    clock.advance(60)
+    demo_store(services).append_status(extra, title="בוטל", comment="כפולה", username="משרד")
+    services.sync.run()
+    # The office answered in Konimbo: the group is gone and the order it held is packable.
+    assert services.duplicates.reviews() == []
+    assert review_status(services, review.id) == ReviewStatus.DISMISSED
+    assert kept in queued(services) and extra not in queued(services)
+    assert services.work.queue(DANA).held_duplicates == 0
+    clock.advance(60)
+    services.sync.run()
+    assert services.duplicates.reviews() == []
+
+
+def test_a_group_made_after_its_order_left_is_not_dismissed_for_it(
+    services: Services, clock: ManualClock
+) -> None:
+    services.sync.run()
+    review = services.duplicates.reviews()[0]
+    extra = next(order.id for order in review.orders if order.suspect)
+    kept = next(order.id for order in review.orders if not order.suspect)
+    clock.advance(60)
+    demo_store(services).append_status(extra, title="בוטל", comment="כפולה", username="משרד")
+    services.sync.run()
+    clock.advance(60)
+    # A group about an order that had already left (a similar order sent before) holds on.
+    with services.context.db.session(write=True) as session:
+        session.add(
+            DuplicateReview(
+                signature=f"{kept},{extra},before",
+                kind="already_fulfilled",
+                status=ReviewStatus.PENDING,
+                blocking=False,
+                order_ids=[kept, extra],
+                suspects=[],
+                reasons=[],
+                created_at=clock(),
+            )
+        )
+    clock.advance(60)
+    services.sync.run()
+    assert [found.kind for found in services.duplicates.reviews()] == ["already_fulfilled"]
+
+
+def test_an_order_two_groups_hold_waits_for_both(services: Services, clock: ManualClock) -> None:
+    services.sync.run()
+    review = services.duplicates.reviews()[0]
+    held = review.orders[0].id
+    other = next(item.order_ids[0] for item in services.work.queue(DANA).items)
+    with services.context.db.session(write=True) as session:
+        session.add(
+            DuplicateReview(
+                signature=f"{held},{other}",
+                kind="consolidation_candidate",
+                status=ReviewStatus.PENDING,
+                blocking=True,
+                order_ids=[held, other],
+                suspects=[],
+                reasons=[],
+                created_at=clock(),
+            )
+        )
+    services.duplicates.decide(DANA, review.id, ReviewDecision.KEEP_SEPARATE)
+    assert held not in queued(services)
+    assert review.orders[1].id in queued(services)
+    second = next(found for found in services.duplicates.reviews() if found.id != review.id)
+    services.duplicates.decide(DANA, second.id, ReviewDecision.KEEP_SEPARATE)
+    assert held in queued(services)
+
+
+def test_a_group_whose_orders_share_one_package_is_dismissed(
+    services: Services, clock: ManualClock
+) -> None:
+    services.sync.run()
+    review = services.duplicates.reviews()[0]
+    ids = [order.id for order in review.orders]
+    # A larger group with the same two orders was consolidated first.
+    with services.context.db.session(write=True) as session:
+        session.add(
+            DuplicateReview(
+                signature=",".join(ids) + ",again",
+                kind="consolidation_candidate",
+                status=ReviewStatus.PENDING,
+                blocking=True,
+                order_ids=ids,
+                suspects=[],
+                reasons=[],
+                created_at=clock(),
+            )
+        )
+    first = next(found for found in services.duplicates.reviews() if found.id != review.id)
+    services.duplicates.decide(DANA, first.id, ReviewDecision.CONSOLIDATE)
+    clock.advance(60)
+    services.sync.run()
+    assert services.duplicates.reviews() == []
+    assert review_status(services, review.id) == ReviewStatus.DISMISSED
+    with services.context.db.session() as session:
+        statuses = set(session.scalars(select(DuplicateReview.status)))
+    assert statuses == {ReviewStatus.DISMISSED, ReviewStatus.CONSOLIDATED}
 
 
 def test_an_order_the_office_cancels_leaves_the_queue(services: Services) -> None:

@@ -3,9 +3,22 @@
 Orders are never merged or cancelled because their phone numbers match. A blocking group
 (likely an accidental duplicate, or orders that could leave in one box) holds its orders out
 of the queue until someone decides: send together, keep separate, or mark the extra copy as
-a duplicate. Marking a duplicate only takes it out of the warehouse queue and leaves a note
-in Konimbo; cancelling or refunding the order stays with the office.
+a duplicate. The screens list a held order with its group, never in the packing queue.
+Marking a duplicate only takes it out of the warehouse queue and leaves a note in Konimbo;
+cancelling or refunding the order stays with the office.
+
+A group whose question is gone is dismissed by the import (``dismiss_settled``): one of its
+packages left the warehouse after the group was made (the office cancelled or moved it in
+Konimbo, it was packed, merged or marked a duplicate in another group), or its orders are in
+one package already. An order it held goes back to the queue, unless another group still
+holds it.
+
+During a trial of normal mode, a group with an order outside the trial cannot be
+consolidated or marked: that would change, or write about, an order the trial locks. Keeping
+orders separate only lifts the hold, so a trial's order is never stuck behind another one.
 """
+
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,8 +34,9 @@ from ..domain.enums import (
     ReviewStatus,
 )
 from ..domain.errors import ServiceError
-from ..domain.identity import Principal
-from ..persistence.models import DuplicateReview, Fulfillment, Order
+from ..domain.identity import SYSTEM_ACTOR, Principal
+from ..persistence.models import DuplicateReview, Fulfillment, Order, Transition
+from . import trial
 from .completion import PURPOSE_NOTE, store_job
 from .context import Context
 from .records import audit, changed, held_by_other, log_event, move
@@ -34,6 +48,16 @@ MERGEABLE = (
     FulfillmentState.PAUSED,
     FulfillmentState.SKIPPED,
 )
+# The states in which a package has left the warehouse's open work.
+LEFT = (FulfillmentState.PACKED, FulfillmentState.COMPLETED, FulfillmentState.CANCELLED)
+
+
+def held(fulfillment: Fulfillment) -> bool:
+    """Whether a duplicate group holds this package out of the queue."""
+    return (
+        fulfillment.state == FulfillmentState.REVIEW
+        and fulfillment.review_reason == ReviewReason.DUPLICATE
+    )
 
 
 def mask_phone(value: str | None) -> str | None:
@@ -71,6 +95,12 @@ class Duplicates:
                 for line in (fulfillment.lines if fulfillment else [])
                 if line.order_id == order.id and not line.removed
             ]
+            # During a trial of normal mode an order outside it is locked, as in the queue.
+            locked = (
+                not trial.covers(self.context, fulfillment)
+                if fulfillment is not None
+                else not self.context.in_trial([order.id])
+            )
             orders.append(
                 DuplicateOrderView(
                     id=order.id,
@@ -84,6 +114,7 @@ class Duplicates:
                     masked_phone=mask_phone(order.phone),
                     masked_email=mask_email(order.email),
                     suspect=order.id in review.suspects,
+                    locked=locked,
                 )
             )
         return DuplicateReviewView(
@@ -118,11 +149,13 @@ class Duplicates:
             now = context.now()
             match decision:
                 case ReviewDecision.CONSOLIDATE:
+                    for fulfillment in fulfillments:
+                        trial.require(context, fulfillment)
                     self._consolidate(session, actor, review, fulfillments)
                     review.status = ReviewStatus.CONSOLIDATED
                 case ReviewDecision.KEEP_SEPARATE:
                     for fulfillment in fulfillments:
-                        self._release(session, actor, fulfillment)
+                        release(session, context, fulfillment, actor=actor.id, review=review)
                     review.status = ReviewStatus.KEPT_SEPARATE
                 case ReviewDecision.MARK_DUPLICATE:
                     chosen = set(duplicates or review.suspects)
@@ -132,7 +165,10 @@ class Duplicates:
                         or chosen == set(review.order_ids)
                     ):
                         raise ServiceError("review_orders_changed")
-                    self._mark_duplicates(session, actor, fulfillments, chosen)
+                    for fulfillment in fulfillments:
+                        if chosen & {order.id for order in fulfillment.orders}:
+                            trial.require(context, fulfillment)
+                    self._mark_duplicates(session, actor, review, fulfillments, chosen)
                     review.status = ReviewStatus.DUPLICATE_MARKED
             review.decided_at = now
             review.decided_by = actor.id
@@ -159,24 +195,6 @@ class Duplicates:
             if fulfillment is not None:
                 found[fulfillment.id] = fulfillment
         return list(found.values())
-
-    def _release(self, session: Session, actor: Principal, fulfillment: Fulfillment) -> None:
-        if (
-            fulfillment.state == FulfillmentState.REVIEW
-            and fulfillment.review_reason == ReviewReason.DUPLICATE
-        ):
-            now = self.context.now()
-            move(
-                session,
-                fulfillment,
-                FulfillmentState.READY,
-                actor=actor.id,
-                now=now,
-                reason="duplicate_reviewed",
-            )
-            fulfillment.review_reason = None
-            log_event(session, fulfillment, EventKind.REVIEW_RESOLVED, actor=actor.id, now=now)
-            changed(session, self.context.events, fulfillment, now)
 
     def _consolidate(
         self,
@@ -239,6 +257,7 @@ class Duplicates:
         self,
         session: Session,
         actor: Principal,
+        review: DuplicateReview,
         fulfillments: list[Fulfillment],
         chosen: set[str],
     ) -> None:
@@ -247,7 +266,7 @@ class Duplicates:
         for fulfillment in fulfillments:
             order_ids = {order.id for order in fulfillment.orders}
             if not order_ids & chosen:
-                self._release(session, actor, fulfillment)
+                release(session, self.context, fulfillment, actor=actor.id, review=review)
                 continue
             if fulfillment.state not in MERGEABLE:
                 raise ServiceError("consolidation_blocked")
@@ -273,3 +292,111 @@ class Duplicates:
                     actor=actor.id,
                 )
             changed(session, self.context.events, fulfillment, now)
+
+
+def release(
+    session: Session,
+    context: Context,
+    fulfillment: Fulfillment,
+    *,
+    actor: str,
+    review: DuplicateReview,
+) -> None:
+    """A group let go of this package: back to the queue, unless another undecided group that
+    holds its orders still waits for a person."""
+    if not held(fulfillment):
+        return
+    orders = {order.id for order in fulfillment.orders}
+    others = session.scalars(
+        select(DuplicateReview).where(
+            DuplicateReview.status == ReviewStatus.PENDING,
+            DuplicateReview.blocking.is_(True),
+            DuplicateReview.id != review.id,
+        )
+    )
+    if any(orders & set(other.order_ids) for other in others):
+        return
+    now = context.now()
+    move(
+        session,
+        fulfillment,
+        FulfillmentState.READY,
+        actor=actor,
+        now=now,
+        reason="duplicate_reviewed",
+    )
+    fulfillment.review_reason = None
+    log_event(session, fulfillment, EventKind.REVIEW_RESOLVED, actor=actor, now=now)
+    changed(session, context.events, fulfillment, now)
+
+
+def dismiss_settled(session: Session, context: Context) -> int:
+    """Dismiss the undecided groups that no longer ask anything, and let go of what they held.
+
+    A group is settled when one of its packages left the warehouse after the group was made
+    (packed, cancelled because the order left the stages in Konimbo, merged or marked a
+    duplicate in another group), when its orders are in one package, or when one of them is
+    gone. A package that had already left when the group was made (a similar order sent
+    before) does not settle it: that is what the group is about."""
+    now = context.now()
+    pending = session.scalars(
+        select(DuplicateReview)
+        .where(DuplicateReview.status == ReviewStatus.PENDING)
+        .order_by(DuplicateReview.id)
+        .with_for_update()
+    ).all()
+    dismissed: list[tuple[DuplicateReview, list[Fulfillment]]] = []
+    for review in pending:
+        packages = _packages(session, review)
+        if (
+            packages is not None
+            and len(packages) >= 2
+            and not _left_since(session, packages, review.created_at)
+        ):
+            continue
+        review.status = ReviewStatus.DISMISSED
+        review.decided_at = now
+        review.decided_by = SYSTEM_ACTOR
+        audit(
+            session,
+            "duplicates.dismissed",
+            actor=SYSTEM_ACTOR,
+            now=now,
+            review=review.id,
+            orders=len(review.order_ids),
+        )
+        dismissed.append((review, packages or []))
+    session.flush()
+    for review, packages in dismissed:
+        for fulfillment in packages:
+            release(session, context, fulfillment, actor=SYSTEM_ACTOR, review=review)
+    return len(dismissed)
+
+
+def _packages(session: Session, review: DuplicateReview) -> list[Fulfillment] | None:
+    """The packages of a group's orders, or ``None`` when one of its orders is gone."""
+    found: dict[int, Fulfillment] = {}
+    for order_id in review.order_ids:
+        order = session.get(Order, order_id)
+        if order is None or order.fulfillment_id is None:
+            return None
+        fulfillment = session.get(Fulfillment, order.fulfillment_id)
+        if fulfillment is None:
+            return None
+        found[fulfillment.id] = fulfillment
+    return list(found.values())
+
+
+def _left_since(session: Session, packages: list[Fulfillment], since: datetime) -> bool:
+    return (
+        session.scalars(
+            select(Transition.id)
+            .where(
+                Transition.fulfillment_id.in_([package.id for package in packages]),
+                Transition.to_state.in_([str(state) for state in LEFT]),
+                Transition.at > since,
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )

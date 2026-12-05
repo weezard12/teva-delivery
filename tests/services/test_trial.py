@@ -318,3 +318,34 @@ def test_the_queue_counts_and_leads_with_what_the_trial_lets_be_packed(live: Liv
 
     open_to_all(normal)
     assert normal.work.queue(DANA) == before
+
+
+def test_a_group_with_an_order_outside_the_trial_is_only_kept_separate(
+    live: LiveStores, clock: ManualClock
+) -> None:
+    normal = live()
+    review = normal.duplicates.reviews()[0]
+    first, second = (order.id for order in review.orders[:2])
+    on_trial(normal, first)
+    shown = next(found for found in normal.duplicates.reviews() if found.id == review.id)
+    assert {order.id: order.locked for order in shown.orders} == {
+        order.id: order.id != first for order in review.orders
+    }
+    writes = list(konimbo(normal).writes)
+    # Sending them together would put the locked order in the trial's box; marking would
+    # change it or write to it.
+    refused(lambda: normal.duplicates.decide(ADMIN, review.id, ReviewDecision.CONSOLIDATE))
+    refused(
+        lambda: normal.duplicates.decide(
+            ADMIN, review.id, ReviewDecision.MARK_DUPLICATE, duplicates=[second]
+        )
+    )
+    # Keeping them separate only lifts the hold, so the trial's order can be packed.
+    normal.duplicates.decide(ADMIN, review.id, ReviewDecision.KEEP_SEPARATE)
+    assert first in [order for _, order in ready(normal)]
+    settle(normal, clock)
+    assert konimbo(normal).writes == writes
+    on_trial(normal, first, second)
+    assert not any(
+        order.locked for order in normal.duplicates.reviews(pending_only=False)[0].orders
+    )

@@ -51,6 +51,9 @@ READY ─claim─▶ PACKING ─complete─▶ PACKED ─store confirms pickup s
 REVIEW (duplicate or unverified payment) ─person decides─▶ READY or CANCELLED
 ```
 
+A package a duplicate group holds is shown with its group, apart from the packing queue; the
+import dismisses a group once one of its orders went its own way, and lets go of what it held.
+
 "Next" never leaves an order half packed: while the packer holds an order, it is refused until
 every product and packing note is marked and the order is completed, so nothing is left out of
 a box and no packed order misses its awaiting pickup status (`order_not_finished`, which says

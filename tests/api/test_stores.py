@@ -290,13 +290,15 @@ def test_a_mode_that_takes_over_the_screens_shows_what_the_other_one_just_read(
 ) -> None:
     stores = stores_of(client.app)  # type: ignore[arg-type]
     safe = client.get("/api/v1/queue", headers=headers()).json()
-    assert len(safe["items"]) == 3 and safe["import_state"]["complete"] is True
+    # Three orders: one in the queue, two that wait with their duplicate group.
+    assert (len(safe["items"]), safe["held_duplicates"]) == (1, 2)
+    assert safe["import_state"]["complete"] is True
     # Normal mode keeps its own copy of the orders, and has read none yet: the screen says
     # the orders are still being read instead of showing a short queue as if it were whole.
     assert switch(client, "konimbo")[0] == 200
     shown = client.get("/api/v1/queue", headers=headers()).json()
     state = shown["import_state"]
-    assert shown["items"] == []
+    assert (shown["items"], shown["held_duplicates"]) == ([], 0)
     assert (state["complete"], state["code"], state["complete_at"]) == (
         False,
         "import_pending",
@@ -309,9 +311,10 @@ def test_a_mode_that_takes_over_the_screens_shows_what_the_other_one_just_read(
     stores.primary.worker.run_tasks()
     assert [r for r in setup.konimbo_requests[before:] if r == "GET /v1/orders"] == []
     shown = client.get("/api/v1/queue", headers=headers()).json()
-    assert sorted(item["order_ids"][0] for item in shown["items"]) == sorted(
-        item["order_ids"][0] for item in safe["items"]
-    )
+    assert [item["order_ids"] for item in shown["items"]] == [
+        item["order_ids"] for item in safe["items"]
+    ]
+    assert (shown["held_duplicates"], shown["total"]) == (2, safe["total"])
     assert shown["import_state"]["complete"] is True
     assert shown["import_state"]["code"] is None
     # The mock store has no listings to wait for in this sense: it imported, and says so.

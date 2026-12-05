@@ -168,7 +168,12 @@ by default, limits it to the orders created in the last days):
   orders are still being read instead of showing part of them as if they were all.
 - Duplicate orders (same customer, same items, close in time) are grouped and wait for a
   person to decide; nothing is merged automatically, and a matching phone alone is never
-  enough.
+  enough. A held order is listed with its group (`GET /duplicates`), never among the queue's
+  items (the queue counts it as `held_duplicates`). A group whose question is gone (one of
+  its orders left the warehouse after the group was made, or its orders already share a
+  package) is dismissed by the next import, and the order it held goes back to the queue.
+  During a trial of normal mode, a group with an order outside the trial can only be kept
+  separate.
 
 Real orders repeat themselves: the office can write the same comment on two statuses, and an
 order can hold the same upgrade twice. A repeated comment is one note, a repeated item or

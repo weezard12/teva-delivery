@@ -20,11 +20,11 @@ from teva_delivery.services.stores import ACTIVE_KEY
 from ..support import ADMIN_TOKEN, headers
 from .stores import Setup, action, info, not_reads, run_workers, switch
 
-# The real store's orders: a self pickup order and a home delivery, both ready, and three
-# that look like one customer's duplicates.
+# The real store's orders: a self pickup order and a home delivery, both in the queue, and
+# three that look like one customer's duplicates and wait with their group.
 PICKUP = "30003"
 HOME_DELIVERY = "30005"
-EVERY = ["30001", "30002", PICKUP, "30004", HOME_DELIVERY]
+QUEUED = [PICKUP, HOME_DELIVERY]
 PACKER = {**headers(), "X-Teva-Store": "konimbo"}
 CONFIRMED = {**PACKER, "X-Teva-Confirm-Store": "yes"}
 ADMIN = {**headers(ADMIN_TOKEN), "X-Teva-Store": "konimbo", "X-Teva-Confirm-Store": "yes"}
@@ -81,7 +81,8 @@ def test_an_order_moved_to_the_packing_status_in_konimbo_joins_the_trial(store: 
         # No order is named: the trial is of whatever is in the status, and nothing is yet.
         assert shown["trial"] == {"orders": [], "status": PACKING_STATUS}
         stores.primary.sync.run()
-        assert sorted(queue(client)) == EVERY
+        assert sorted(queue(client)) == QUEUED
+        assert client.get("/api/v1/queue", headers=PACKER).json()["held_duplicates"] == 3
         assert unlocked(client) == []
         nothing = client.post("/api/v1/work/next", headers=CONFIRMED)
         assert (nothing.status_code, nothing.json()["code"]) == (404, "no_next_order")

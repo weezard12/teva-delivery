@@ -11,7 +11,7 @@ packer marks what went in, reports what is missing, or pauses or skips the order
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, case, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..domain.enums import (
@@ -24,6 +24,7 @@ from ..domain.enums import (
     FulfillmentState,
     NoteKind,
     PrintMode,
+    ReviewReason,
 )
 from ..domain.errors import MESSAGES, ServiceError, message_for
 from ..domain.identity import Principal
@@ -585,10 +586,18 @@ class Work:
                 )
                 for stage in QUEUE_CATEGORIES
             ]
+            # A package a duplicate group holds waits with its group, apart from the queue.
+            held = and_(
+                Fulfillment.state == FulfillmentState.REVIEW,
+                func.coalesce(Fulfillment.review_reason, "") == ReviewReason.DUPLICATE,
+            )
+            held_duplicates = session.scalar(
+                select(func.count(Fulfillment.id)).where(*visible, held)
+            )
             query = (
                 select(Fulfillment)
                 .outerjoin(Order, Order.id == Fulfillment.primary_order_id)
-                .where(*visible)
+                .where(*visible, ~held)
             )
             waiting = Fulfillment.state == FulfillmentState.AWAITING_INVENTORY
             if category is Category.AWAITING_INVENTORY:
@@ -610,7 +619,9 @@ class Work:
                     count
                     for (_, state), count in by_stage_and_state.items()
                     if state == FulfillmentState.REVIEW
-                ),
+                )
+                - (held_duplicates or 0),
+                held_duplicates=held_duplicates or 0,
                 total=sum(by_stage_and_state.values()),
                 konimbo=self._konimbo_counts(session),
                 import_state=self._import_state(session),
