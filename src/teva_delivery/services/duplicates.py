@@ -13,6 +13,11 @@ Konimbo, it was packed, merged or marked a duplicate in another group), or its o
 one package already. An order it held goes back to the queue, unless another group still
 holds it.
 
+Groups that look like orders placed apart on purpose (``intentional_multiple``) leave their
+orders in the queue, unless an admin turned on ``hold_intentional_multiple``: then they hold
+them too. A change of that setting applies to the undecided groups at once
+(``apply_hold_setting``), and the import keeps them in line with it.
+
 During a trial of normal mode, a group with an order outside the trial cannot be
 consolidated or marked: that would change, or write about, an order the trial locks. Keeping
 orders separate only lifts the hold, so a trial's order is never stuck behind another one.
@@ -24,8 +29,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..domain.enums import (
+    BLOCKING_DUPLICATE_KINDS,
     QUEUE_CATEGORIES,
     Category,
+    DuplicateKind,
     EventKind,
     FulfillmentState,
     JobKind,
@@ -41,6 +48,7 @@ from .completion import PURPOSE_NOTE, store_job
 from .context import Context
 from .records import audit, changed, held_by_other, log_event, move
 from .views import DuplicateOrderView, DuplicateReviewView
+from .warehouse_config import WarehouseConfig
 
 MERGEABLE = (
     FulfillmentState.READY,
@@ -50,6 +58,57 @@ MERGEABLE = (
 )
 # The states in which a package has left the warehouse's open work.
 LEFT = (FulfillmentState.PACKED, FulfillmentState.COMPLETED, FulfillmentState.CANCELLED)
+
+
+def holds_orders(kind: str, config: WarehouseConfig) -> bool:
+    """Whether a group of this kind keeps its orders out of the queue until a person decides."""
+    return kind in BLOCKING_DUPLICATE_KINDS or (
+        kind == DuplicateKind.INTENTIONAL_MULTIPLE and config.hold_intentional_multiple
+    )
+
+
+def hold(session: Session, context: Context, fulfillment: Fulfillment, now: datetime) -> None:
+    """Take a package that waits in the queue out of it, for its group's decision."""
+    if fulfillment.state != FulfillmentState.READY:
+        return
+    move(
+        session,
+        fulfillment,
+        FulfillmentState.REVIEW,
+        actor=SYSTEM_ACTOR,
+        now=now,
+        reason="duplicate",
+    )
+    fulfillment.review_reason = ReviewReason.DUPLICATE
+    changed(session, context.events, fulfillment, now)
+
+
+def apply_hold_setting(session: Session, context: Context) -> int:
+    """Bring the undecided groups whose hold is the admin's choice in line with the settings:
+    hold what waits in the queue when it was turned on, let go of what they held when it was
+    turned off. Returns how many groups changed."""
+    config = context.config()
+    now = context.now()
+    pending = session.scalars(
+        select(DuplicateReview)
+        .where(
+            DuplicateReview.status == ReviewStatus.PENDING,
+            DuplicateReview.kind == DuplicateKind.INTENTIONAL_MULTIPLE,
+        )
+        .order_by(DuplicateReview.id)
+        .with_for_update()
+    ).all()
+    turned = [review for review in pending if review.blocking != holds_orders(review.kind, config)]
+    for review in turned:
+        review.blocking = not review.blocking
+    session.flush()
+    for review in turned:
+        for fulfillment in _packages(session, review) or []:
+            if review.blocking:
+                hold(session, context, fulfillment, now)
+            else:
+                release(session, context, fulfillment, actor=SYSTEM_ACTOR, review=review)
+    return len(turned)
 
 
 def held(fulfillment: Fulfillment) -> bool:
