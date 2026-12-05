@@ -27,12 +27,16 @@ never logged and never shown on the screen.
 | Labels | `PRINTER_URL`, `PRINTER_TOKEN` (standalone teva-printer only), `LABEL_PRINTER_ID`, `PRINT_DIRECT`, `AUTO_PRINT`, `REQUIRE_LABEL_PRINT` |
 | Voice | `STT_URL`, `STT_TOKEN`, `STT_MIN_CONFIDENCE`, `VOICE_HANDS_FREE_CONFIDENCE`, `VOICE_DUPLICATE_SECONDS`, `VOICE_TRANSCRIPT_DAYS`, `AI_PROVIDER`, `ANTHROPIC_API_KEY`, `AI_MODEL` |
 | Packing | `LEASE_SECONDS`, `WORKER_ENABLED`, `WORKER_POLL_SECONDS`, `JOB_MAX_ATTEMPTS` |
+| Clips and photos | `STORAGE_URL`, `STORAGE_BUCKET` (teva-packing), `STORAGE_REGION`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY` (`docs/recordings.md`) |
+| Customer email | `MAIL_PROVIDER` (`none` or `smtp`), `MAIL_FROM`, `MAIL_FROM_NAME`, `MAIL_REPLY_TO`, `MAIL_SMTP_HOST`, `_PORT`, `_SECURITY`, `_USERNAME`, `_PASSWORD` |
 
 **The settings screen.** Status names, the transmit status and moment, payment statuses, the
 shipment source and number pattern, shipping rules, the label printer and the print rules are
 also stored in the database and changed at runtime by an admin (`PATCH /api/v1/settings`). The
 environment gives their first values; a change on the screen wins and is audited. The screen
-offers the Konimbo status names seen so far and the printers teva-printer knows.
+offers the Konimbo status names seen so far and the printers teva-printer knows. The
+switches of packing clips and package photos, the email's text, retention and the disk cap are
+there too, all off until an admin turns them on (`docs/recordings.md`).
 
 ## Deployment
 
@@ -65,6 +69,13 @@ writes the `RUNTIME_ENV` secret to `deploy/runtime.env` and runs Compose:
   shares. Only `TEVA_KONIMBO_MOCK_TOKEN` is passed to it, as `KONIMBO_MOCK_TOKEN`.
   `TEVA_KONIMBO_URL` (the earlier way, the mock store in Konimbo's place) stops the deploy
   before it touches the running service; `deploy/setup-mock-konimbo.sh` converts it.
+- `deploy/compose.storage.yml`, added when `TEVA_STORAGE_URL` is
+  `http://teva-delivery-storage:3900`: Garage, the S3 storage of packing clips and photos
+  (`deploy/storage/`), on a network only the service shares, its files in the `storage-meta`
+  and `storage-data` volumes. `deploy/storage-env.sh` passes it only the bucket and the key
+  (`TEVA_STORAGE_BUCKET`, `_ACCESS_KEY`, `_SECRET_KEY`) and an RPC secret derived from the key;
+  Garage creates the bucket and the key on its first start. `deploy/setup-recordings.sh` writes
+  the settings.
 
 Compose runs with `--remove-orphans`, so a service whose file is no longer loaded stops.
 Before it, in live mode, `deploy/ensure-safe-database.sh` creates safe mode's database
@@ -235,7 +246,12 @@ By hand:
 - **Import.** `GET /api/v1/sync` shows the last runs and the Konimbo requests left;
   `POST /api/v1/sync/run` runs one now (admin).
 - **Retention.** Voice transcripts are deleted after `voice_transcript_days`; stored action
-  answers after two days. Orders, events and the audit log are kept.
+  answers after two days. Packing clips and photos follow the settings screen's days and disk
+  cap (`docs/recordings.md`). Orders, events and the audit log are kept.
+- **Customer emails.** One that was handed to the mail server and lost its answer is
+  `uncertain` and never sent again by itself; one the mail server refused is retried with a
+  growing pause and then shown as failed. `bash deploy/setup-mail.sh --test <address>` checks
+  the mail settings, `bash deploy/setup-recordings.sh --check` the storage.
 - **Logs** are JSON lines with a request ID, never customer details or secrets.
 
 ## The log screen
