@@ -15,6 +15,7 @@ from teva_delivery.core.logging import configure_logging, request_id
 from teva_delivery.domain.enums import Category
 from teva_delivery.providers.cargo import CargoClient
 from teva_delivery.providers.factory import (
+    build_places,
     build_providers,
     build_safe_providers,
     close_providers,
@@ -132,6 +133,18 @@ def test_live_providers_are_built_only_when_configured(tmp_path: Path) -> None:
     assert isinstance(full.transcriber, SpeechClient)
     assert isinstance(full.interpreter, ClaudeInterpreter)
     close_providers(full)
+
+
+def test_the_address_lists_are_read_online_in_live_mode_only(tmp_path: Path) -> None:
+    clock = ManualClock()
+    live = build_places(settings(**LIVE, data_dir=tmp_path), clock)
+    assert live.online
+    live.close()
+    assert not build_places(settings(data_dir=tmp_path), clock).online
+    off = settings(**LIVE, data_dir=tmp_path, address_lists_days=0)
+    assert not build_places(off, clock).online
+    with pytest.raises(ValidationError):
+        settings(address_lists_days=-1)
 
 
 def test_safe_mode_has_a_read_only_client_and_a_database_of_its_own(tmp_path: Path) -> None:

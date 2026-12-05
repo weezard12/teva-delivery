@@ -14,9 +14,11 @@ from ..domain.ports import (
     MockStoreReset,
     ObjectStore,
     OrderStore,
+    PlaceDirectory,
     Transcriber,
 )
 from ..persistence.database import Database
+from ..providers.places import OfficialPlaces
 from .events import EventBus
 from .readings import SharedReadings
 from .warehouse_config import RuntimeConfig, WarehouseConfig
@@ -67,6 +69,9 @@ class Context:
     readings: SharedReadings = field(default_factory=SharedReadings)
     # Safe and normal mode work by one set of settings (``services/shared_settings.py``).
     shares_settings: bool = False
+    # The official lists addresses are checked against, one for every mode. By default the
+    # localities shipped with the service, which never reach the network.
+    places: PlaceDirectory = field(default_factory=OfficialPlaces)
     runtime: RuntimeConfig = field(init=False)
 
     def __post_init__(self) -> None:

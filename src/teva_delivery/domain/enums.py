@@ -249,6 +249,22 @@ class ReviewDecision(StrEnum):
     MARK_DUPLICATE = "mark_duplicate"
 
 
+class AddressLevel(StrEnum):
+    """What the address check found (``domain/address_check.py``)."""
+
+    OK = "ok"
+    NOTICE = "notice"  # worth a look: a street the lists do not know, a malformed phone
+    PROBLEM = "problem"  # likely undeliverable: no address, a placeholder, no city or number
+    SKIPPED = "skipped"  # no home delivery (a pickup point, self pickup): nothing to check
+
+
+class AddressDecision(StrEnum):
+    """What a person decided about an order's address."""
+
+    APPROVED = "approved"  # the address is right as it is (for this version of it)
+    CONTACT_CUSTOMER = "contact_customer"  # held until someone talked to the customer
+
+
 class ClipState(StrEnum):
     """Where a packing clip stands. Its pieces are kept until it is ``ready``."""
 

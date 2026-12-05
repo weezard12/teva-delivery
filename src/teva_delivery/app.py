@@ -17,14 +17,17 @@ from .core.clock import Clock, utc_now
 from .core.config import Settings
 from .core.logbook import LogBook
 from .core.logging import configure_logging
+from .domain.ports import PlaceDirectory
 from .persistence.database import Database
 from .providers.factory import (
     build_mock_providers,
+    build_places,
     build_providers,
     build_safe_providers,
     close_providers,
 )
 from .providers.konimbo import KonimboClient
+from .providers.places import OfficialPlaces
 from .providers.video import VideoTools
 from .providers.workspace_auth import auth_client
 from .services.container import Services, build_services
@@ -49,6 +52,7 @@ def create_app(
     clock: Clock = utc_now,
     auth_transport: httpx.AsyncBaseTransport | None = None,
     start_worker: bool | None = None,
+    places: PlaceDirectory | None = None,
 ) -> FastAPI:
     """Wire settings, the databases, providers and services into the app.
 
@@ -67,6 +71,9 @@ def create_app(
     context.events = bus.for_store(context.store_kind)
     own_providers = providers is None
     context.providers = providers or build_providers(config, clock, context.config)
+    # The official address lists: one for every mode, read from data.gov.il in live mode.
+    own_places = places is None
+    context.places = places or build_places(config, clock)
     if isinstance(context.providers.store, KonimboClient):
         # The client itself refuses a write to an order outside a trial of normal mode.
         context.providers.store.guard_writes(context.may_write)
@@ -80,6 +87,7 @@ def create_app(
             events=bus.for_store("mock"),
             store="mock",
         )
+        mock_context.places = context.places
         mock = build_services(mock_context)
     safe: Services | None = None
     if config.konimbo_safe_configured:
@@ -95,6 +103,7 @@ def create_app(
         # what one has just read of it the other does not read again.
         safe_context.runtime = context.runtime
         safe_context.readings = context.readings
+        safe_context.places = context.places
         safe_context.shares_settings = context.shares_settings = True
         safe = build_services(safe_context)
     stores = Stores(build_services(context), mock, bus, safe=safe)
@@ -173,6 +182,8 @@ def create_app(
                 stack.worker.stop()
             if own_providers:
                 close_providers(context.providers)
+            if own_places and isinstance(context.places, OfficialPlaces):
+                context.places.close()
             # Only these stores' store clients are their own; speech and AI are the primary's.
             if mock is not None and mock_providers is None:
                 close_providers(Providers(store=mock.context.providers.store))

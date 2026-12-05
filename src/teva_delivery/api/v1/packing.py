@@ -4,7 +4,7 @@ Service calls are blocking database work, so these handlers are plain functions,
 runs in its thread pool. Sign-in is checked first, asynchronously.
 """
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, Response, UploadFile
 
@@ -39,8 +39,15 @@ def product_image(stores: StoresDep, actor: Actor, store: str, item_id: str) -> 
 
 
 @router.get("/queue")
-def queue(services: ServicesDep, actor: Actor, category: Category | None = None) -> QueueView:
-    return services.work.queue(actor, category)
+def queue(
+    services: ServicesDep,
+    actor: Actor,
+    category: Category | None = None,
+    address: Literal["attention"] | None = None,
+) -> QueueView:
+    """The packing queue, of one stage or all; ``address=attention`` lists only the packages
+    whose shipping address a person should look at."""
+    return services.work.queue(actor, category, address_attention=address == "attention")
 
 
 @router.get("/work")

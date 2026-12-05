@@ -55,6 +55,7 @@ from ..persistence.models import (
     Transition,
 )
 from ..providers.product_images import download
+from .addresses import CHECKED_STATES, check_order
 from .completion import OWN_MARKER, PURPOSE_INVENTORY, jobs_with
 from .context import Context
 from .duplicates import apply_hold_setting, dismiss_settled, hold, holds_orders
@@ -412,6 +413,7 @@ class Sync:
             session.flush()
             self._sync_lines(session, fulfillment, row, store_order)
             self._sync_notes(session, fulfillment, row, store_order)
+            check_order(self.context, row, fulfillment.shipping_profile, now)
             changed(session, self.context.events, fulfillment, now)
             return "created"
         had_left = not row.in_scope
@@ -426,6 +428,10 @@ class Sync:
         if current is None:
             return "updated"
         fulfillment = current
+        if fulfillment.state in CHECKED_STATES and check_order(
+            self.context, row, fulfillment.shipping_profile, now
+        ):
+            changed(session, self.context.events, fulfillment, now)
         if category is not None:
             if category is not Category.AWAITING_INVENTORY or row.origin_status is None:
                 row.origin_status = status

@@ -9,6 +9,7 @@ teva-frontend (warehouse module) ──/services/delivery/──▶ teva-deliver
                                                             ├─▶ Cargo API v2 (label links; shipments in the cargo source)
                                                             ├─▶ teva-printer (Cargo labels, the employee's session passed on)
                                                             ├─▶ stt (local faster-whisper, Hebrew)
+                                                            ├─▶ data.gov.il (official city and street lists, public)
                                                             ├─▶ Claude (optional, product names only)
                                                             ├─▶ S3 storage (Garage: packing clips, package photos)
                                                             └─▶ SMTP (optional, the customer's photo email)
@@ -23,17 +24,19 @@ A second thread, the media worker, joins packing clips (ffmpeg) and deletes old 
 
 - `core/`: settings (`TEVA_*`), logging, the log book (the log screen's records), the clock.
 - `domain/`: pure rules with no I/O. The Hebrew parser (`hebrew/`), note classification,
-  address splitting, duplicate grouping, packing rules and state transitions, error codes and
+  address splitting, the shipping address check (`address_check.py`, over the official lists
+  in `places.py`), duplicate grouping, packing rules and state transitions, error codes and
   their Hebrew messages, and the provider ports.
 - `persistence/`: SQLAlchemy models and Alembic migrations (applied on start under an advisory
   lock on PostgreSQL).
-- `providers/`: Konimbo, Cargo, teva-printer, workspace sign-in, speech, Claude, and the demo
-  versions. A provider that is not configured is `None`, and the service says so on the screen.
+- `providers/`: Konimbo, Cargo, teva-printer, workspace sign-in, speech, Claude, the official
+  city and street lists (`places.py`, data.gov.il), and the demo versions. A provider that is not configured is `None`, and the service says so on the screen.
 - `services/`: the use cases. `work` (queue, claiming, navigation), `packing` (actions),
   `voice`, `completion` (what happens after packing), `shipments`, `printing`, `jobs` (Konimbo
   writes and finding the shipment number), `sync` (the import), `stock` (the stock screen:
   the catalog read a few pages at a time, what is sold out, and what the open orders need),
-  `duplicates`, `aliases`, `overview` (readiness, settings), `worker` (the outbox runner),
+  `duplicates`, `aliases`, `addresses` (the address check on imported orders and what a
+  person decides about it, [addresses.md](addresses.md)), `overview` (readiness, settings), `worker` (the outbox runner),
   `stores` and `confirmation`. Packing clips and photos: `recordings` (clips and their
   pieces), `photos` (the package photo and the customer email job), `photo_step` (the photo
   before "סיום הזמנה"), `media_worker` (joining and retention) and `media_review` (the review
@@ -141,3 +144,4 @@ Storage keys name the mode, a date and a random ID, never a customer; clips and 
 served only through the service, to admins (and a photo to the packer who took it), and an
 email's address is shown masked.
 The AI sees product names, quantities and masked packing notes, never contact details.
+The address check runs in the service over public lists it downloads, so no address leaves it.

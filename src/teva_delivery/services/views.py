@@ -1,5 +1,7 @@
 """Read models the API returns. They hold what the packing screen shows and nothing more:
-the customer's name but never their phone, email, address or the Cargo label link."""
+the customer's name but never their phone, email or the Cargo label link. The shipping
+address appears only with what its check found or a person decided (``AddressView``), so the
+person deciding sees what they decide on."""
 
 from datetime import datetime
 from typing import Any, Literal
@@ -7,6 +9,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from ..domain.enums import (
+    AddressDecision,
+    AddressLevel,
     Category,
     FulfillmentState,
     JobState,
@@ -20,6 +24,40 @@ from ..domain.enums import (
     ShippingProfile,
 )
 from .warehouse_config import SettingsWarning
+
+
+class AddressFinding(BaseModel):
+    code: str
+    level: AddressLevel
+    message: str
+
+
+class AddressView(BaseModel):
+    """One order's shipping address check and what a person decided about it."""
+
+    order_id: str
+    # The address as the customer wrote it; only when something was found or decided.
+    text: str | None
+    # ``None``: not checked yet.
+    level: AddressLevel | None
+    findings: list[AddressFinding] = Field(default_factory=list)
+    # What the check read: the city by its official name, the street (its official name when
+    # the street lists know it) and the house number.
+    city: str | None = None
+    street: str | None = None
+    number: str | None = None
+    # Whether the street was compared with the official street lists.
+    street_checked: bool = False
+    decision: AddressDecision | None = None
+    decided_by: str | None = None
+    decided_at: datetime | None = None
+    note: str | None = None
+    # The address (or phone) changed in Konimbo after the decision.
+    changed_since_decision: bool = False
+    # It was marked right, then changed in Konimbo: the new address waits for a look.
+    approval_outdated: bool = False
+    # A person should look: a problem nobody decided on, or a customer to contact.
+    attention: bool = False
 
 
 class LineView(BaseModel):
@@ -189,6 +227,8 @@ class FulfillmentView(BaseModel):
     completed_at: datetime | None
     # Whether the screen should print the label now (automatic printing is on and due).
     auto_print_due: bool
+    # Each order's shipping address check (home deliveries; others are "skipped").
+    addresses: list[AddressView] = Field(default_factory=list)
     # The package photo step; ``None`` while the photo is off.
     photo: PhotoStep | None = None
     # Whether the packing screen should film this package now (recording is on and the
@@ -213,6 +253,8 @@ class QueueItem(BaseModel):
     problem: str | None
     # Normal mode on trial: this package is not the trial's, so it cannot be opened now.
     locked: bool = False
+    # The orders whose address check found something or that a person decided on.
+    addresses: list[AddressView] = Field(default_factory=list)
 
 
 class QueueCount(BaseModel):
@@ -261,6 +303,9 @@ class QueueView(BaseModel):
     konimbo: KonimboQueueCounts | None = None
     # ``None``: this store is not imported from (no store is connected).
     import_state: ImportState | None = None
+    # Packages whose address a person should look at (a problem nobody decided on, or a
+    # customer to contact), in the whole queue.
+    address_attention: int = 0
     items: list[QueueItem]
 
 

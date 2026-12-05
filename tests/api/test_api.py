@@ -322,3 +322,43 @@ def test_admins_read_the_log_without_customer_details(
     params = {"before": entry["id"], "level": "ERROR"}
     older = client.get("/api/v1/logs", params=params, headers=headers(ADMIN_TOKEN)).json()
     assert entry["id"] not in [row["id"] for row in older["entries"]]
+
+
+def test_shipping_addresses_over_http(client: TestClient) -> None:
+    attention = client.get("/api/v1/queue?address=attention", headers=headers()).json()
+    assert attention["address_attention"] == 1
+    [item] = attention["items"]
+    [address] = item["addresses"]
+    assert address["text"] == "העצמאות, חיפה" and address["level"] == "problem"
+    assert address["findings"] == [
+        {"code": "house_number_missing", "level": "problem", "message": "לא כתוב מספר בית."}
+    ]
+    assert len(client.get("/api/v1/queue", headers=headers()).json()["items"]) > 1
+
+    path = f"/api/v1/fulfillments/{item['id']}/address"
+    order_id = address["order_id"]
+    held = client.post(
+        path,
+        json={"order_id": order_id, "decision": "contact_customer", "note": "לברר מספר בית"},
+        headers=headers(),
+    )
+    assert held.status_code == 200
+    [shown] = held.json()["addresses"]
+    assert (shown["decision"], shown["decided_by"], shown["note"]) == (
+        "contact_customer",
+        "dana",
+        "לברר מספר בית",
+    )
+    refused = client.post(f"/api/v1/fulfillments/{item['id']}/open", headers=headers())
+    assert refused.status_code == 409 and refused.json()["code"] == "address_contact_customer"
+
+    approved = client.post(
+        path, json={"order_id": order_id, "decision": "approved"}, headers=headers()
+    )
+    assert approved.json()["addresses"][0]["decision"] == "approved"
+    assert client.get("/api/v1/queue?address=attention", headers=headers()).json()["items"] == []
+
+    wrong = client.post(path, json={"order_id": "1", "decision": "approved"}, headers=headers())
+    assert wrong.status_code == 404 and wrong.json()["code"] == "address_order_not_found"
+    invalid = client.post(path, json={"order_id": order_id, "decision": "ok"}, headers=headers())
+    assert invalid.status_code == 422

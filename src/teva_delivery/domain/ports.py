@@ -14,6 +14,7 @@ from typing import Any, Literal, Protocol
 
 from .enums import LineKind
 from .mock_orders import MockOrderOptions, MockResetResult
+from .places import PlaceIndex
 
 
 @dataclass(frozen=True, slots=True)
@@ -283,6 +284,23 @@ class MockStoreReset(Protocol):
 
     def reset(self, options: MockOrderOptions) -> MockResetResult:
         """Throw the mock's orders away and make new ones. Raises ``ProviderError``."""
+        ...
+
+
+class PlaceDirectory(Protocol):
+    """Israel's official lists of localities and streets, which the address check reads
+    addresses against (``providers/places.py`` reads data.gov.il's). ``index`` never waits
+    and never fails: it holds what has been read so far."""
+
+    @property
+    def source(self) -> str:
+        """Where the lists come from, as the screen names it."""
+        ...
+
+    def index(self) -> PlaceIndex: ...
+
+    def refresh(self, *, wait: bool = False) -> None:
+        """Read the lists again when they are due (on a thread of its own unless ``wait``)."""
         ...
 
 

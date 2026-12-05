@@ -67,6 +67,15 @@ class DecisionBody(Body):
     note: str | None = Field(default=None, max_length=300)
 
 
+class AddressDecisionBody(Body):
+    """A person's decision about one order's shipping address: it is right as it is, the
+    customer must be contacted first (the package waits), or neither any more."""
+
+    order_id: str = Field(min_length=1, max_length=40)
+    decision: Literal["approved", "contact_customer", "clear"]
+    note: str | None = Field(default=None, max_length=300)
+
+
 class AliasBody(Body):
     line_id: int = Field(ge=1)
     alias: str = Field(min_length=2, max_length=100)

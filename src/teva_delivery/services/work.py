@@ -31,6 +31,7 @@ from ..domain.identity import Principal
 from ..domain.ports import PrintCredentials
 from ..persistence.models import Fulfillment, Order, SyncRun, WorkSession
 from . import trial
+from .addresses import HELD_FOR_CUSTOMER, NEEDS_ATTENTION, held_for_customer, require_address_clear
 from .completion import PURPOSE_INVENTORY, PURPOSE_RESTORE, Completion, jobs_with, store_job
 from .confirmation import StoreWriteUnconfirmed, asked_separately
 from .context import Context
@@ -244,6 +245,8 @@ class Work:
         if held_by_other(fulfillment, actor.id, now):
             raise ServiceError("fulfillment_locked")
         if state is not FulfillmentState.PACKING:
+            # A person asked to talk to the customer about the address first.
+            require_address_clear(fulfillment)
             move(
                 session,
                 fulfillment,
@@ -351,6 +354,7 @@ class Work:
                     and any(order.in_scope for order in fulfillment.orders)
                     and not held_by_other(fulfillment, actor.id, now)
                     and trial.covers(self.context, fulfillment)
+                    and not held_for_customer(fulfillment)
                 ):
                     return fulfillment
             return None
@@ -362,6 +366,8 @@ class Work:
             .where(
                 Fulfillment.state == FulfillmentState.READY,
                 Fulfillment.orders.any(Order.in_scope.is_(True)),
+                # Waiting for the customer about the address.
+                ~HELD_FOR_CUSTOMER,
             )
         )
         if row.category:
@@ -555,7 +561,15 @@ class Work:
             current = session.get(Fulfillment, row.current_id) if row.current_id else None
             return self._view(session, actor, row, current)
 
-    def queue(self, actor: Principal, category: Category | None = None) -> QueueView:
+    def queue(
+        self,
+        actor: Principal,
+        category: Category | None = None,
+        *,
+        address_attention: bool = False,
+    ) -> QueueView:
+        """The queue, of one stage or all; with ``address_attention`` only the packages whose
+        address a person should look at."""
         with self.context.db.session() as session:
             visible = (
                 Fulfillment.state.in_(list(LISTED)),
@@ -604,6 +618,11 @@ class Work:
                 query = query.where(or_(Fulfillment.category == category, waiting))
             elif category is not None:
                 query = query.where(Fulfillment.category == category, ~waiting)
+            if address_attention:
+                query = query.where(NEEDS_ATTENTION)
+            attention = session.scalar(
+                select(func.count(Fulfillment.id)).where(*visible, NEEDS_ATTENTION)
+            )
             order = _queue_order()
             if on_trial is not None:
                 order = (case((Fulfillment.id.in_(on_trial), 0), else_=1), *order)
@@ -625,6 +644,7 @@ class Work:
                 total=sum(by_stage_and_state.values()),
                 konimbo=self._konimbo_counts(session),
                 import_state=self._import_state(session),
+                address_attention=attention or 0,
                 items=[self.presenter.queue_item(item, actor) for item in rows],
             )
 

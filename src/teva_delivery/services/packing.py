@@ -30,6 +30,7 @@ from ..domain.identity import Principal
 from ..domain.media import new_id
 from ..persistence.models import ActionRequest, Fulfillment, Line, Note, PackingEvent
 from . import photo_step
+from .addresses import require_address_clear
 from .completion import PURPOSE_PICKUP, Completion, jobs_with
 from .context import Context
 from .presenter import Presenter, active_lines, line_facts, progress_of
@@ -475,6 +476,8 @@ class Packing:
         if not progress.complete:
             speech = remaining_speech(fulfillment)
             raise ServiceError("incomplete_order", message=f"אי אפשר לסיים עדיין. {speech}")
+        # Finishing sends the order on its way: not while it waits for the customer.
+        require_address_clear(fulfillment)
         photo_step.require_photo(session, self.context, fulfillment)
         now = self.context.now()
         move(

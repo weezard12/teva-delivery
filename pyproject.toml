@@ -43,6 +43,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 # Alembic reads its script template and the migrations at run time.
 "teva_delivery.persistence" = ["migrations/*.mako", "migrations/*.py", "migrations/versions/*.py"]
+# The localities the address check knows before data.gov.il's lists are read.
+"teva_delivery.providers" = ["lists/*.json"]
 
 [tool.ruff]
 target-version = "py315"

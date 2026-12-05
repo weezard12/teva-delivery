@@ -41,6 +41,7 @@ from ..domain.identity import SYSTEM_ACTOR, Principal
 from ..domain.ports import PostalAddress, ShipmentRequest, ShipmentStatus
 from ..persistence.models import Fulfillment, Job, Shipment
 from . import trial
+from .addresses import require_address_clear
 from .completion import Completion, latest_shipment, primary_order, store_numbers
 from .confirmation import StoreEffect, require
 from .context import Context
@@ -60,6 +61,7 @@ def request_shipment(
 ) -> Shipment:
     """Record a new shipment attempt and queue the request to Cargo."""
     trial.require(context, fulfillment)
+    require_address_clear(fulfillment)
     if fulfillment.shipping_profile == ShippingProfile.NONE:
         raise ServiceError("shipment_not_required")
     if context.config().shipment_source != "cargo":

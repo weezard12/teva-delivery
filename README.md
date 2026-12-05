@@ -72,5 +72,6 @@ warehouse settings. "The three modes" in
 - [docs/cargo-and-labels.md](docs/cargo-and-labels.md): shipments, the shipment number, labels.
 - [docs/voice.md](docs/voice.md): speech recognition, the Hebrew parser and the AI fallback.
 - [docs/recordings.md](docs/recordings.md): packing clips, the package photo and its email, storage and retention.
+- [docs/addresses.md](docs/addresses.md): the shipping address check, the official lists and what a person decides.
 - [docs/operations.md](docs/operations.md): settings, deployment, going live step by step.
 - [docs/open-questions.md](docs/open-questions.md): what still needs an answer.

@@ -7,6 +7,7 @@ the Konimbo and Cargo keys arrive. Speech recognition and the AI interpreter wor
 
 from collections.abc import Callable
 from contextlib import suppress
+from datetime import timedelta
 
 from ..core.clock import Clock
 from ..core.config import Settings
@@ -20,6 +21,7 @@ from .konimbo import KonimboClient
 from .mail import DemoMailer, SmtpMailer
 from .mock_admin import MockStoreAdmin
 from .object_store import LocalObjectStore, S3ObjectStore
+from .places import GovIlClient, OfficialPlaces
 from .printer import PrinterClient
 from .speech import SpeechClient
 
@@ -56,6 +58,18 @@ def build_providers(
     providers.media = build_media(settings)
     providers.mailer = build_mailer(settings)
     return providers
+
+
+def build_places(settings: Settings, clock: Clock) -> OfficialPlaces:
+    """The official address lists: the localities shipped with the service, and in live mode
+    the localities and streets read from data.gov.il, kept in ``<data_dir>/places``."""
+    reads = settings.mode == "live" and settings.address_lists_days > 0
+    return OfficialPlaces(
+        settings.data_dir / "places",
+        GovIlClient() if reads else None,
+        every=timedelta(days=settings.address_lists_days),
+        clock=clock,
+    )
 
 
 def build_media(settings: Settings) -> ObjectStore | None:
