@@ -16,7 +16,15 @@ from ...services.views import (
     SyncView,
 )
 from ..dependencies import Actor, Admin, Credentials, ServicesDep, StoresDep
-from .schemas import AliasBody, BatchBody, DecisionBody, LinkShipmentBody, SettingsBody, StoreBody
+from .schemas import (
+    AddressDecisionBody,
+    AliasBody,
+    BatchBody,
+    DecisionBody,
+    LinkShipmentBody,
+    SettingsBody,
+    StoreBody,
+)
 
 router = APIRouter()
 
@@ -112,6 +120,20 @@ def decide(
     return services.duplicates.decide(
         actor, review_id, body.decision, duplicates=body.duplicates, note=body.note
     )
+
+
+# Shipping addresses.
+
+
+@router.post("/fulfillments/{fulfillment_id}/address")
+def decide_address(
+    services: ServicesDep, actor: Actor, fulfillment_id: int, body: AddressDecisionBody
+) -> FulfillmentView:
+    """Mark an order's shipping address as right, ask for the customer to be contacted first
+    (the package then waits: it is not packed, finished, shipped or labelled), or take the
+    mark off. Nothing is written to Konimbo or Cargo."""
+    services.addresses.decide(actor, fulfillment_id, body.order_id, body.decision, body.note)
+    return services.work.show(actor, fulfillment_id)
 
 
 # Product nicknames.

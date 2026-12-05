@@ -79,6 +79,8 @@ def live_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "postgres_password": "not-used-sqlite-instead",
         "konimbo_mock_url": MOCK_URL,
         "konimbo_mock_token": MOCK_TOKEN,
+        # Tests never read data.gov.il: the address check uses the localities shipped with it.
+        "address_lists_days": 0,
     }
     values.update(overrides)
     return make_settings(tmp_path, **values)
