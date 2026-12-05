@@ -184,13 +184,20 @@ def test_a_request_sent_twice_at_the_same_moment_is_applied_once(postgres: Servi
         for thread in threads:
             thread.start()
         deadline = time.monotonic() + 10
-        waiting = text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
-        with postgres.context.db.engine.connect() as watcher:
+        waiting = text(
+            "SELECT count(*) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        # PostgreSQL keeps the first activity snapshot for the life of a transaction.
+        with postgres.context.db.engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT"
+        ) as watcher:
             while watcher.execute(waiting).scalar() != 2:
                 assert time.monotonic() < deadline, "the two requests never queued for the order"
                 time.sleep(0.05)
     for thread in threads:
         thread.join(30)
+    assert len(answers) == len(threads), answers
     assert all(isinstance(answer, ActionResult) and answer.ok for answer in answers), answers
     shown = postgres.work.show(DANA, view.id)
     confirmed = next(entry for entry in shown.lines if entry.id == line.id)

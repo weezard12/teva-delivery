@@ -85,7 +85,8 @@ process answers.
 
 ## Going live, step by step
 
-Each step can be checked on the screen before the next one.
+Each step can be checked on the screen before the next one. For the shared settings rollout,
+wait for the delivery service deploy to succeed before deploying the frontend that uses it.
 
 1. **Database.** On the PostgreSQL server (`teva-postgres-postgres-1` on `teva-db`), create
    a `delivery` user and database. Put `TEVA_POSTGRES_*` in `RUNTIME_ENV`.
@@ -99,23 +100,31 @@ Each step can be checked on the screen before the next one.
 5. **Konimbo, safe mode.** Add `TEVA_KONIMBO_TOKEN` (`deploy/setup-konimbo-modes.sh` does it,
    below). The screens start in safe mode. On the
    settings screen press *Learn the store's statuses* and check the stages against the
-   office's lists in Konimbo's admin (`docs/konimbo.md`: status, shipping text, paid only),
-   awaiting pickup, the warehouse note title (one that is not a store
-   status) and the transmit status. Check that the queue shows the right orders. Packing works;
-   every Konimbo write is recorded as *test mode* in safe mode's database and never sent.
+   office's lists in Konimbo's admin (`docs/konimbo.md`: status, shipping text, paid only).
+   Set the required **בהכנה** field to `הודפס למחסן` and check that the spelling matches
+   Konimbo. The service gives this status to every order in a package when its packing starts.
+   Review any status warnings, then check awaiting pickup, the warehouse note title and the
+   transmit status. Confirm the queue shows the expected orders after the import notice clears.
+   Safe mode records every Konimbo write as *test mode* in its own database.
 6. **Cargo labels.** Add `TEVA_CARGO_TOKEN` (`deploy/setup-cargo.sh` does it, and checks the
    key against the label of a real shipment). The token alone prints labels; the customer
    codes and the sender's address are only for the `cargo` source. Set
    `TEVA_PRINTER_URL=http://teva-printer:8000` and choose the label printer on the settings
    screen. Link a real shipment by hand on a test order and print its label.
-7. **Normal mode, one order first.** Only after the mock store and safe mode worked. On the
-   settings screen choose *a trial of normal mode* and give the number of one real order (up
-   to ten), or choose every order that is in the packing-started status (`הודפס למחסן`) and
-   move one order to it in Konimbo's admin: every other order is locked, on the screens and
-   in the service, until an admin chooses a mode again. The settings are the ones safe mode
-   worked by (the two modes share them); the screen warns if an order being packed would get
-   another status than `הודפס למחסן`.
-   Pack that order end to end, confirming each write the screen asks about, and check in
+7. **Normal mode, one order first.** After the mock store and safe mode worked, choose
+   **ניסיון במצב רגיל** on the settings screen. Enter one real order number (the form accepts
+   up to ten), or select the option for all queued orders in the packing status (`הודפס למחסן`).
+   The status option includes every eligible match already in the queue and admits more as
+   they are found. To add a test order, check that the app has already imported it into the
+   queue, move it to the status in Konimbo's admin and wait for it to appear under
+   **הזמנות הניסיון**. Orders outside the trial stay locked until an admin changes the mode.
+
+   While the trial is active, verify that normal mode shows the same settings as safe mode.
+   Both now use the settings from safe mode, with normal mode's printer and print options
+   carried over. Review the previous normal-mode values listed on the screen and resolve
+   any relevant warnings before packing.
+
+   Pack the test order end to end, confirming each write the screen asks about, and check in
    Konimbo's admin that its history has the transmit status, the Cargo shipment and awaiting
    pickup, each line starting with `[מחסן #…]`, and that no other order changed. The packing
    history (`/warehouse/history`) lists the same writes. Then choose normal mode for every
