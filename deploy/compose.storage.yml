@@ -1,0 +1,39 @@
+# The media storage of packing clips and package photos: Garage, an S3 server, next to the
+# warehouse service (docs/recordings.md). The deploy workflow loads this file when runtime.env
+# sets TEVA_STORAGE_URL=http://teva-delivery-storage:3900, and passes Garage only the
+# service's bucket and key (TEVA_STORAGE_BUCKET, _ACCESS_KEY, _SECRET_KEY) under Garage's
+# names, plus an RPC secret it derives from the key. deploy/setup-recordings.sh writes them.
+# Only the warehouse service can reach it; its files stay in the storage volumes when the
+# container is replaced.
+services:
+  storage:
+    build: ./storage
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?The deploy derives it from TEVA_STORAGE_SECRET_KEY}
+      GARAGE_DEFAULT_ACCESS_KEY: ${GARAGE_DEFAULT_ACCESS_KEY:?Set TEVA_STORAGE_ACCESS_KEY in runtime.env}
+      GARAGE_DEFAULT_SECRET_KEY: ${GARAGE_DEFAULT_SECRET_KEY:?Set TEVA_STORAGE_SECRET_KEY in runtime.env}
+      GARAGE_DEFAULT_BUCKET: ${GARAGE_DEFAULT_BUCKET:-teva-packing}
+      RUST_LOG: garage=warn
+    volumes:
+      - storage-meta:/var/lib/garage/meta
+      - storage-data:/var/lib/garage/data
+    networks:
+      storage:
+        aliases:
+          - teva-delivery-storage
+
+  delivery:
+    depends_on:
+      storage:
+        condition: service_healthy
+    networks:
+      storage: {}
+
+volumes:
+  storage-meta:
+  storage-data:
+
+networks:
+  storage: {}
