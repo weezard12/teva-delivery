@@ -37,6 +37,7 @@ from ..persistence.models import (
 )
 from ..providers.product_images import Picture
 from . import trial
+from .addresses import address_view, worth_showing
 from .completion import Completion, latest_shipment, prints_for
 from .context import Context
 from .jobs import retryable_store_job
@@ -229,6 +230,7 @@ class Presenter:
             packed_at=fulfillment.packed_at,
             completed_at=fulfillment.completed_at,
             auto_print_due=auto_print_due,
+            addresses=[address_view(order) for order in self._orders(fulfillment)],
         )
 
     def queue_item(
@@ -262,6 +264,7 @@ class Presenter:
             skip_reason=fulfillment.skip_reason,
             problem=problem or fulfillment.upstream_warning,
             locked=not trial.covers(self.context, fulfillment),
+            addresses=[view for view in map(address_view, orders) if worth_showing(view)],
         )
 
     # Pieces.

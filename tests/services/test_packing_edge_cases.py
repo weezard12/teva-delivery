@@ -7,7 +7,7 @@ from sqlalchemy import select
 from teva_delivery.core.clock import ManualClock
 from teva_delivery.domain.enums import Action, EventKind, FulfillmentState
 from teva_delivery.domain.errors import ServiceError
-from teva_delivery.persistence.models import PackingEvent
+from teva_delivery.persistence.models import Order, PackingEvent
 from teva_delivery.providers.demo import DemoStore
 from teva_delivery.services.confirmation import StoreWriteUnconfirmed, request_scope
 from teva_delivery.services.container import Services
@@ -227,6 +227,17 @@ def test_during_a_trial_only_its_packages_are_counted_as_waiting(live: LiveStore
     chosen = frozenset({order})
     normal.context.trial = lambda: chosen
     assert normal.work.current(DANA).position.remaining_in_queue == 1
+
+
+def test_a_package_waiting_for_the_customer_is_not_counted_as_waiting(ready: Services) -> None:
+    before = ready.work.current(DANA).position.remaining_in_queue
+    # The demo order without a house number: the office will call the customer first.
+    with ready.context.db.session() as session:
+        order = session.get(Order, "20003")
+        assert order is not None and order.fulfillment_id is not None
+        held = order.fulfillment_id
+    ready.addresses.decide(DANA, held, "20003", "contact_customer")
+    assert ready.work.current(DANA).position.remaining_in_queue == before - 1
 
 
 # The office changes an order that waits half packed.

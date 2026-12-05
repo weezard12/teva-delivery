@@ -27,6 +27,7 @@ never logged and never shown on the screen.
 | Labels | `PRINTER_URL`, `PRINTER_TOKEN` (standalone teva-printer only), `LABEL_PRINTER_ID`, `PRINT_DIRECT`, `AUTO_PRINT`, `REQUIRE_LABEL_PRINT` |
 | Voice | `STT_URL`, `STT_TOKEN`, `STT_MIN_CONFIDENCE`, `VOICE_HANDS_FREE_CONFIDENCE`, `VOICE_DUPLICATE_SECONDS`, `VOICE_TRANSCRIPT_DAYS`, `AI_PROVIDER`, `ANTHROPIC_API_KEY`, `AI_MODEL` |
 | Packing | `LEASE_SECONDS`, `WORKER_ENABLED`, `WORKER_POLL_SECONDS`, `JOB_MAX_ATTEMPTS` |
+| Addresses | `ADDRESS_LISTS_DAYS` (7: how often live mode asks data.gov.il whether the official city and street lists changed; 0 keeps only the shipped localities) |
 
 **The settings screen.** Status names, the transmit status and moment, payment statuses, the
 shipment source and number pattern, shipping rules, the label printer and the print rules are
@@ -232,6 +233,11 @@ By hand:
   cannot be retried.
 - **Uncertain things.** An uncertain Cargo shipment or label print is never repeated by itself.
   Check Cargo or the printer, then link the shipment, confirm it was not created, or reprint.
+- **Addresses.** An order whose shipping address looks wrong is flagged on the queue
+  ("כתובות לבדיקה") and on the packing screen. Someone marks it right, or marks that the
+  customer must be contacted first, which holds the package until the mark is taken off.
+  Live mode needs outbound HTTPS to `data.gov.il` for the street lists; without it the city is
+  still checked from the shipped list. [addresses.md](addresses.md) has the rules.
 - **Import.** `GET /api/v1/sync` shows the last runs and the Konimbo requests left;
   `POST /api/v1/sync/run` runs one now (admin).
 - **Retention.** Voice transcripts are deleted after `voice_transcript_days`; stored action

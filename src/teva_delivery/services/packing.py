@@ -28,6 +28,7 @@ from ..domain.enums import (
 from ..domain.errors import ServiceError
 from ..domain.identity import Principal
 from ..persistence.models import ActionRequest, Fulfillment, Line, Note, PackingEvent
+from .addresses import require_address_clear
 from .completion import PURPOSE_PICKUP, Completion, jobs_with
 from .context import Context
 from .presenter import Presenter, active_lines, line_facts, progress_of
@@ -527,6 +528,8 @@ class Packing:
         if not progress.complete:
             speech = remaining_speech(fulfillment)
             raise ServiceError("incomplete_order", message=f"אי אפשר לסיים עדיין. {speech}")
+        # Finishing sends the order on its way: not while it waits for the customer.
+        require_address_clear(fulfillment)
         now = self.context.now()
         move(
             session, fulfillment, FulfillmentState.PACKED, actor=actor.id, now=now, reason="packed"

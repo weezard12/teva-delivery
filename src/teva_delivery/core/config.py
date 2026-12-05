@@ -162,6 +162,11 @@ class Settings(BaseSettings):
     # The stock screen: how often the catalog is read (0 turns it off; a page of 20 products
     # per request, only while the budget keeps room for the import).
     stock_sync_minutes: float = Field(default=10, ge=0, le=1440)
+    # The shipping address check: in live mode Israel's official lists of localities and
+    # streets are read from data.gov.il and kept in <data_dir>/places, looked at again every
+    # this many days for a new edition (0: never; the localities shipped with the service are
+    # used and streets are not checked).
+    address_lists_days: float = Field(default=7, ge=0, le=365)
 
     # Cargo, the courier (API v2, the one Cargo's own plugins use). The token alone prints the
     # labels of shipments that already exist (the ``konimbo`` source: Konimbo creates them).

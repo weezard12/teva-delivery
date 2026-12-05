@@ -371,3 +371,18 @@ def test_the_modes_settings_are_brought_together_on_postgresql(
         assert runtime.current().status_urgent == "דחוף עכשיו"
     finally:
         safe.dispose()
+
+
+def test_address_holds_and_the_attention_filter_on_postgres(postgres: Services) -> None:
+    """The queue's address filter and the next order's skip of a package that waits for the
+    customer are SQL: the same on PostgreSQL."""
+    attention = postgres.work.queue(ADMIN, address_attention=True)
+    assert attention.address_attention == 1
+    [item] = attention.items
+    postgres.addresses.decide(ADMIN, item.id, item.order_ids[0], "contact_customer")
+    seen: list[int] = []
+    while (view := postgres.work.next(DANA).fulfillment) is not None and view.id not in seen:
+        seen.append(view.id)
+        act(postgres, DANA, view.id, Action.PAUSE_ORDER)
+    assert seen and item.id not in seen
+    assert postgres.addresses.recheck(force=True) == 0

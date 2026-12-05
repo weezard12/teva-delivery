@@ -122,7 +122,8 @@ ORDERS: tuple[tuple[Any, ...], ...] = (
         "מיכל אברהם",
         "054-1112233",
         "michal@example.com",
-        "העצמאות 5, חיפה",
+        # No house number: the address check flags it for a person to look at.
+        "העצמאות, חיפה",
         "בלי שקית ניילון בבקשה",
         HOME,
         (("1005", 1), ("1008", 2)),

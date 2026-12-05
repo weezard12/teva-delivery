@@ -61,6 +61,12 @@ MESSAGES: dict[str, tuple[int, str]] = {
         409,
         "ההזמנה נארזת יחד עם הזמנה אחרת שלא סומנה ככפולה. סמנו את שתיהן, או השאירו אותן נפרדות.",
     ),
+    # Shipping addresses.
+    "address_contact_customer": (
+        409,
+        'ההזמנה מחכה לתשובה מהלקוח על הכתובת. כשהכתובת מתוקנת מסמנים "הכתובת תקינה".',
+    ),
+    "address_order_not_found": (404, "ההזמנה הזו לא שייכת לחבילה."),
     # Shipments.
     "shipment_not_required": (409, "להזמנה הזו לא נדרש משלוח עם Cargo."),
     "shipments_by_konimbo": (

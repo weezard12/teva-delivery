@@ -26,6 +26,7 @@ from ..domain.identity import Principal
 from ..domain.ports import PrintCredentials
 from ..persistence.models import Fulfillment, PrintJob
 from . import trial
+from .addresses import require_address_clear
 from .completion import (
     PURPOSE_PICKUP,
     Completion,
@@ -95,6 +96,7 @@ class Printing:
             fulfillment = get_fulfillment(session, fulfillment_id, lock=True)
             # A label also finishes the order in Konimbo: only the trial's package gets one.
             trial.require(context, fulfillment)
+            require_address_clear(fulfillment)
             self._check_state(
                 fulfillment.state, held_by_other(fulfillment, actor.id, context.now())
             )

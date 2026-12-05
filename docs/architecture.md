@@ -9,6 +9,7 @@ teva-frontend (warehouse module) ──/services/delivery/──▶ teva-deliver
                                                             ├─▶ Cargo API v2 (label links; shipments in the cargo source)
                                                             ├─▶ teva-printer (Cargo labels, the employee's session passed on)
                                                             ├─▶ stt (local faster-whisper, Hebrew)
+                                                            ├─▶ data.gov.il (official city and street lists, public)
                                                             └─▶ Claude (optional, product names only)
 ```
 
@@ -18,17 +19,19 @@ teva-frontend (warehouse module) ──/services/delivery/──▶ teva-deliver
 
 - `core/`: settings (`TEVA_*`), logging, the log book (the log screen's records), the clock.
 - `domain/`: pure rules with no I/O. The Hebrew parser (`hebrew/`), note classification,
-  address splitting, duplicate grouping, packing rules and state transitions, error codes and
+  address splitting, the shipping address check (`address_check.py`, over the official lists
+  in `places.py`), duplicate grouping, packing rules and state transitions, error codes and
   their Hebrew messages, and the provider ports.
 - `persistence/`: SQLAlchemy models and Alembic migrations (applied on start under an advisory
   lock on PostgreSQL).
-- `providers/`: Konimbo, Cargo, teva-printer, workspace sign-in, speech, Claude, and the demo
-  versions. A provider that is not configured is `None`, and the service says so on the screen.
+- `providers/`: Konimbo, Cargo, teva-printer, workspace sign-in, speech, Claude, the official
+  city and street lists (`places.py`, data.gov.il), and the demo versions. A provider that is not configured is `None`, and the service says so on the screen.
 - `services/`: the use cases. `work` (queue, claiming, navigation), `packing` (actions),
   `voice`, `completion` (what happens after packing), `shipments`, `printing`, `jobs` (Konimbo
   writes and finding the shipment number), `sync` (the import), `stock` (the stock screen:
   the catalog read a few pages at a time, what is sold out, and what the open orders need),
-  `duplicates`, `aliases`, `overview` (readiness, settings), `worker` (the outbox runner),
+  `duplicates`, `aliases`, `addresses` (the address check on imported orders and what a
+  person decides about it, [addresses.md](addresses.md)), `overview` (readiness, settings), `worker` (the outbox runner),
   `stores` and `confirmation`.
   In live mode up to three stores run side by side, the modes an admin chooses between: the
   mock Konimbo store (`TEVA_KONIMBO_MOCK_URL`), safe mode (the real Konimbo through a
@@ -127,3 +130,4 @@ Konimbo's token travels in the URL). An exception is logged as its type and fram
 text, which can hold SQL parameters or a provider's answer (`core/logging.py`); the log screen
 shows the same records to admins (`core/logbook.py`, `GET /api/v1/logs`). Phones and e-mails are masked in the duplicate review.
 The AI sees product names, quantities and masked packing notes, never contact details.
+The address check runs in the service over public lists it downloads, so no address leaves it.

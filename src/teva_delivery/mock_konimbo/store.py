@@ -60,7 +60,8 @@ CUSTOMERS: tuple[tuple[str, str, str, str], ...] = (
     ("ויקטוריה לב", "050-0000106", "victoria@example.com", "הנשיא 15, חיפה"),
     ("זיו קרמר", "052-0000107", "ziv@example.com", "המעיין 6, ירושלים"),
     ("חן אלמוג", "054-0000108", "chen@example.com", "התאנה 11, אשדוד"),
-    ("טל יוסף", "053-0000109", "tal@example.com", "הפרחים 2, עפולה"),
+    # An address the customer did not fill in, as Konimbo may send it: the address check flags it.
+    ("טל יוסף", "053-0000109", "tal@example.com", "null"),
     ("יעל דנינו", "058-0000110", "yael@example.com", "הגליל 30, כרמיאל"),
 )
 PACKING_NOTES = (
