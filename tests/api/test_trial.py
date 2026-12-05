@@ -78,7 +78,10 @@ def test_normal_mode_opened_for_one_order_touches_nothing_else(store: Setup) -> 
         status, shown = switch(client, "konimbo", trial=[TRIAL])
         assert (status, shown["store"], shown["confirm_store_writes"]) == (200, "konimbo", True)
         # Not imported yet: the trial names the order, and says it has not been found so far.
-        assert shown["trial"] == {"orders": [{"id": TRIAL, "fulfillment_id": None, "state": None}]}
+        assert shown["trial"] == {
+            "orders": [{"id": TRIAL, "fulfillment_id": None, "state": None}],
+            "status": None,
+        }
         stores.primary.sync.run()
         listed = queue(client)
         assert sorted(listed) == sorted([TRIAL, *OTHERS])

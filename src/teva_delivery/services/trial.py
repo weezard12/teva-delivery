@@ -18,6 +18,12 @@ The limit is checked at every layer, so one missing check never lets a write out
 
 The trial ends when an admin chooses normal mode for every order (the waiting jobs then run,
 each still checked against the order as it is in Konimbo at that moment), or another mode.
+
+A trial names its orders, or takes every order that is in one Konimbo status: the status of
+an order being packed ("הודפס למחסן"). An admin moves an order there in Konimbo's admin, as
+the office does by hand, the next import finds it there and it joins the trial; the rest of
+its packing is then done here. An order that joined stays in the trial when its status moves
+on (waiting for pickup), or nothing after its first write could be done.
 """
 
 import re
@@ -36,10 +42,22 @@ LIMIT = 10
 ORDER_ID = re.compile(r"[0-9]{1,20}")
 
 
-def parse(values: Iterable[str]) -> frozenset[str]:
-    """The order numbers of a trial, as an admin typed them."""
+def parse(values: Iterable[str], *, optional: bool = False) -> frozenset[str]:
+    """The order numbers of a trial, as an admin typed them. ``optional``: the trial also
+    takes the orders of a status, so it may name none."""
     orders = frozenset(value.strip() for value in values if value.strip())
+    if not orders and optional:
+        return orders
     if not orders or len(orders) > LIMIT or not all(ORDER_ID.fullmatch(order) for order in orders):
+        raise ServiceError("trial_orders_invalid")
+    return orders
+
+
+def recorded(values: Iterable[str]) -> frozenset[str]:
+    """The orders of a trial by status as they were recorded: those named and those that
+    joined since, however many."""
+    orders = frozenset(values)
+    if not all(ORDER_ID.fullmatch(order) for order in orders):
         raise ServiceError("trial_orders_invalid")
     return orders
 

@@ -86,3 +86,6 @@ class StoreBody(Body):
     trial_orders: list[Annotated[str, Field(min_length=1, max_length=20)]] | None = Field(
         default=None, max_length=10
     )
+    # Normal mode only, as a trial: every order that is in this Konimbo status joins it, now
+    # and for as long as the trial runs. It must be the status of an order being packed.
+    trial_status: str | None = Field(default=None, min_length=1, max_length=200)

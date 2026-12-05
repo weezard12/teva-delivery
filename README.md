@@ -55,7 +55,9 @@ store (`python -m teva_delivery.mock_konimbo serve`, `TEVA_KONIMBO_MOCK_URL`) wi
 orders and no API key; safe mode, the real Konimbo read only, whose writes are kept in a
 database of its own and never sent (`TEVA_KONIMBO_TOKEN`, the default); and normal mode, which
 writes to the real store after the person confirms each write, and can first be opened as a
-trial for a few chosen orders while every other order stays locked. "The three modes" in
+trial for a few chosen orders, or for the orders someone moved to the packing-started status
+in Konimbo, while every other order stays locked. Safe mode and normal mode share the
+warehouse settings. "The three modes" in
 [docs/konimbo.md](docs/konimbo.md) explains them.
 
 ## Documentation

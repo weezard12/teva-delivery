@@ -38,6 +38,7 @@ from .completion import (
     PURPOSE_FIND,
     PURPOSE_INVENTORY,
     PURPOSE_PICKUP,
+    PURPOSE_PREPARING,
     PURPOSE_TRANSMIT,
     PURPOSE_UNDO,
     SETTLED_BY_STATUS,
@@ -360,6 +361,14 @@ class StoreJobs:
         if order is None or payload.get("forced"):
             return None
         config = self.context.config()
+        if (
+            payload.get("purpose") == PURPOSE_PREPARING
+            and order.status_title in config.own_statuses
+        ):
+            # The order is past the start of its packing already (the office sent it to
+            # Cargo by hand meanwhile): packing started must not move it back, or the next
+            # status could make Konimbo send it to Cargo a second time.
+            return "job_superseded"
         if not config.holds(order.status_title, order.shipping_title, order.payment_status):
             # The office moved the order meanwhile (cancelled it, or its payment failed):
             # the next import would take it off the queue. A person decides, not the worker.

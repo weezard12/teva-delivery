@@ -243,7 +243,8 @@ if $creates; then
 Last, on the warehouse settings screen (admins only), with normal mode (מצב רגיל) chosen:
   - מי יוצר את המשלוח: שירות המחסן ישירות ב-Cargo. The service creates each shipment when
     packing ends.
-  - בהכנה: the warehouse status. The service sets it when packing starts.
+  - בהכנה: the status of an order that is being packed, "הודפס למחסן". The service gives it
+    to every order when its packing starts.
   - שליחה ל-Cargo: empty. Nothing is sent to Cargo through a Konimbo status any more.
   - מדפסת המדבקות: the label printer.
   - הדפסה אוטומטית כשהמשלוח מוכן: ticked, so the label prints by itself.

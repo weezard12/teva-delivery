@@ -58,6 +58,7 @@ from ..persistence.models import (
 from ..providers.product_images import download
 from .completion import OWN_MARKER, PURPOSE_INVENTORY, jobs_with
 from .context import Context
+from .readings import Asked, Reading
 from .records import audit, changed, log_event, move
 from .warehouse_config import WarehouseConfig
 
@@ -121,17 +122,25 @@ class Sync:
         self.context = context
         # Safe mode: the status each order has after the writes kept instead of sent.
         self._simulated: dict[str, tuple[str, datetime]] = {}
-        # Requests the last import spent, so the worker starts one only when it fits.
+        # Requests a whole import spends, as far as this mode knows: what its last complete
+        # one took, and more than one that was cut short. The worker starts an import only
+        # when that many fit.
         self.last_requests = 0
+        # When this mode's last import began: another mode's reading is taken over only when
+        # it is newer.
+        self._last_started: datetime | None = None
 
     # The import.
 
-    def run(self) -> SyncRun:
+    def run(self, *, take_over: bool = False) -> SyncRun:
         """Import now. An unexpected failure is recorded as a failed import (and logged with
-        its type and where it happened), never left to the caller."""
+        its type and where it happened), never left to the caller.
+
+        With ``take_over`` (the worker's import) the listings another mode of the same token
+        read a moment ago are used instead of reading them again."""
         started = self.context.now()
         try:
-            return self._run(started)
+            return self._run(started, take_over=take_over)
         except Exception as failure:
             logger.error(
                 "The Konimbo import failed unexpectedly",
@@ -141,19 +150,48 @@ class Sync:
             return self._record(started, "failed", "sync_failed", dict.fromkeys(COUNTS, 0))
 
     def scheduled(self) -> SyncRun | None:
-        """The worker's import: only when the request budget has room for a whole one (as much
-        as the last took) and the writes after it; otherwise it waits for the next round."""
-        store = self.context.providers.store
-        needed = self.last_requests + IMPORT_RESERVE
-        if store is not None and self.last_requests and store.requests_left < needed:
+        """The worker's import: only when the request budget has room for a whole one and the
+        writes after it; otherwise it waits for the next round. A whole one costs what the
+        last complete import took, this mode's or the other mode's of the same token, so a
+        mode that has just taken over the screens does not start one that would be cut short.
+        Listings another mode has just read cost nothing, and are taken at once."""
+        context = self.context
+        store = context.providers.store
+        cost = max(self.last_requests, context.readings.cost)
+        # Never more than the whole budget: an import too long for it still runs when the
+        # window is free, and reads what it can.
+        needed = min(cost + IMPORT_RESERVE, context.settings.konimbo_request_budget)
+        if (
+            store is not None
+            and cost
+            and store.requests_left < needed
+            and self._reading_of_another(context.config(), context.now()) is None
+        ):
             logger.info(
                 "The Konimbo import waits for the request budget",
-                extra={"event": {"left": store.requests_left, "needed": self.last_requests}},
+                extra={"event": {"left": store.requests_left, "needed": cost}},
             )
             return None
-        return self.run()
+        return self.run(take_over=True)
 
-    def _run(self, started: datetime) -> SyncRun:
+    def _asked(self, config: WarehouseConfig) -> Asked:
+        """What the import asks the store for: the stage listings, and how far back."""
+        listings = tuple(
+            (listing.status, listing.payment_status)
+            for listing in config.listings
+            if not listing.own
+        )
+        return listings, self.context.settings.import_days
+
+    def _reading_of_another(self, config: WarehouseConfig, now: datetime) -> Reading | None:
+        """The same listings as another mode read them since this mode's last import."""
+        context = self.context
+        reading = context.readings.of_another(context.store_kind, self._asked(config), now)
+        if reading is None or (self._last_started is not None and reading.at <= self._last_started):
+            return None
+        return reading
+
+    def _run(self, started: datetime, *, take_over: bool = False) -> SyncRun:
         context = self.context
         store = context.providers.store
         counts = dict.fromkeys(COUNTS, 0)
@@ -169,9 +207,17 @@ class Sync:
         with context.db.session() as session:
             self._simulated = self._simulated_statuses(session)
             worked_since = self._worked_on_since(session, config)
-        seen: dict[str, StoreOrder] = {}
+        taken = self._reading_of_another(config, started) if take_over else None
+        self._last_started = started
+        # The orders of the stage listings: read now, or as another mode has just read them.
+        seen: dict[str, StoreOrder] = (
+            {order.id: order for order in taken.orders} if taken is not None else {}
+        )
+        staged = len(seen)
         complete = True
         for listing in config.listings:
+            if taken is not None and not listing.own:
+                continue
             since = created_after
             if listing.own:
                 # The service's own statuses hold every order the office ever moved there:
@@ -192,6 +238,10 @@ class Sync:
                 error = failure.code
                 logger.warning("Konimbo import stopped", extra={"event": {"code": failure.code}})
                 break
+            if not listing.own:
+                staged = len(seen)
+        # What the listings themselves gave, before the orders read one by one are added.
+        listed = tuple(seen.values())[:staged] if complete and taken is None else None
         gone: set[str] = set()
         if complete:
             with context.db.session() as session:
@@ -216,7 +266,17 @@ class Sync:
                     gone.add(order.id)
         counts["seen"] = len(seen)
         counts["requests"] = max(before - store.requests_left, 0)
-        self.last_requests = counts["requests"]
+        if listed is not None:
+            self.last_requests = counts["requests"]
+            context.readings.keep(
+                Reading(
+                    by=context.store_kind, at=started, asked=self._asked(config), orders=listed
+                ),
+                counts["requests"],
+            )
+        elif not complete:
+            # Cut short (the budget, or Konimbo did not answer): a whole one costs more.
+            self.last_requests = max(self.last_requests, counts["requests"] + 1)
         with context.db.session(write=True) as session:
             if seen:
                 self._claim_store(session)
@@ -227,6 +287,7 @@ class Sync:
             if complete and not counts["failed"]:
                 counts["left"] = self._scope_out(session, gone)
             counts["reviews"] = self._duplicates(session, config)
+        self.admit_to_trial()
         try:
             self._fetch_images()
         except Exception as failure:
@@ -248,6 +309,21 @@ class Sync:
             else ("partial" if seen or VERIFY_PENDING in counts else "failed")
         )
         return self._record(started, outcome, error, counts)
+
+    def admit_to_trial(self) -> None:
+        """A trial of normal mode for every order in a status: the orders that are in it now,
+        as far as this database knows, join the trial (and stay in it as their status moves
+        on, so the rest of their packing can be done)."""
+        context = self.context
+        status = context.trial_status()
+        if not status:
+            return
+        with context.db.session() as session:
+            found = session.scalars(
+                select(Order.id).where(Order.status_title == status, Order.in_scope.is_(True))
+            ).all()
+        if found:
+            context.admit(found)
 
     def _upsert_alone(self, session: Session, order: StoreOrder, config: WarehouseConfig) -> str:
         """One order in a savepoint of its own: an order that cannot be saved is left out and
@@ -702,7 +778,7 @@ class Sync:
         )
         if oldest is None:
             return None
-        return _aware(oldest) - timedelta(minutes=1)
+        return aware(oldest) - timedelta(minutes=1)
 
     def _missing(
         self, session: Session, seen: set[str], created_after: datetime | None
@@ -722,7 +798,7 @@ class Sync:
             row
             for row in rows
             if row.id not in seen
-            and (created_after is None or _aware(row.store_created_at) >= created_after)
+            and (created_after is None or aware(row.store_created_at) >= created_after)
         ]
         return [row.id for row in missing if row.in_scope], {
             row.id for row in missing if not row.in_scope
@@ -992,6 +1068,6 @@ class Sync:
                 context.events.fulfillment_changed(fulfillment_id, version)
 
 
-def _aware(moment: datetime) -> datetime:
+def aware(moment: datetime) -> datetime:
     """SQLite gives times back without their zone; they are stored in UTC."""
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)

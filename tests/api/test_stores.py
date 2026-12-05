@@ -285,6 +285,40 @@ def test_only_the_store_on_the_screens_imports(client: TestClient, setup: Setup)
     assert [kind for kind, task in imports.items() if task.when and task.when()] == ["mock"]
 
 
+def test_a_mode_that_takes_over_the_screens_shows_what_the_other_one_just_read(
+    client: TestClient, setup: Setup
+) -> None:
+    stores = stores_of(client.app)  # type: ignore[arg-type]
+    safe = client.get("/api/v1/queue", headers=headers()).json()
+    assert len(safe["items"]) == 3 and safe["import_state"]["complete"] is True
+    # Normal mode keeps its own copy of the orders, and has read none yet: the screen says
+    # the orders are still being read instead of showing a short queue as if it were whole.
+    assert switch(client, "konimbo")[0] == 200
+    shown = client.get("/api/v1/queue", headers=headers()).json()
+    state = shown["import_state"]
+    assert shown["items"] == []
+    assert (state["complete"], state["code"], state["complete_at"]) == (
+        False,
+        "import_pending",
+        None,
+    )
+    assert "קונימבו" in state["message"]
+    # Its first import takes the listings safe mode read a moment ago: the whole queue at
+    # once, and not one more listing asked of Konimbo.
+    before = len(setup.konimbo_requests)
+    stores.primary.worker.run_tasks()
+    assert [r for r in setup.konimbo_requests[before:] if r == "GET /v1/orders"] == []
+    shown = client.get("/api/v1/queue", headers=headers()).json()
+    assert sorted(item["order_ids"][0] for item in shown["items"]) == sorted(
+        item["order_ids"][0] for item in safe["items"]
+    )
+    assert shown["import_state"]["complete"] is True
+    assert shown["import_state"]["code"] is None
+    # The mock store has no listings to wait for in this sense: it imported, and says so.
+    assert switch(client, "mock")[0] == 200
+    assert client.get("/api/v1/queue", headers=headers()).json()["import_state"]["complete"]
+
+
 def test_without_any_other_store_there_is_nothing_to_switch(
     tmp_path: Path, clock: ManualClock
 ) -> None:

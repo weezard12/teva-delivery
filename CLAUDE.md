@@ -25,7 +25,9 @@ and teva-printer (labels). Start with `docs/architecture.md`; `README.md` lists 
   `worker`), `container.py`, which wires them, `stores.py`: the three Konimbo modes (the mock
   store, safe mode, normal mode), each with its own database and services, and the one the
   screens serve, `confirmation.py`: normal mode's confirmation before a write to the real
-  store, and `trial.py`: normal mode limited to chosen orders.
+  store, `trial.py`: normal mode limited to chosen orders, `shared_settings.py`: the one set
+  of warehouse settings safe mode and normal mode work by, and `readings.py`: what the two
+  share about reading the store.
 - `src/teva_delivery/api/` - routers under `/api/v1` (`packing.py`, `office.py`, `events.py`,
   `logs.py`, `stock.py`), dependencies (sign-in), error handlers, the request-ID middleware.
 - `src/teva_delivery/cargo_check.py` - asks Cargo for one shipment's label with the API key
@@ -82,7 +84,12 @@ SQLite and PostgreSQL.
   confirms. A trial of normal mode (`services/trial.py`) limits it to chosen orders: anything
   new that opens an order, writes a job, asks for a shipment or prints a label must call
   `trial.require` or `Context.in_trial`, and the Konimbo client refuses the rest
-  (`guard_writes`). Tests never call a live service.
+  (`guard_writes`). A trial by status only adds orders to the trial (`Stores.admit`), and
+  only orders in the packing-started status. Tests never call a live service.
+- **An order being packed is in the packing status** (`status_preparing`, "הודפס למחסן"):
+  `Completion.on_claim` writes it to every order of the package each time packing starts,
+  never twice, never over the status that sent the order to Cargo. The settings cannot leave
+  it empty.
 - **Never log or expose sensitive content.** Logs carry request IDs, job and order IDs, codes and
   counts. Never customer names, phones, addresses, e-mails, tokens, cookies, label links, voice
   audio or provider error bodies. An exception is logged as its type and frames, never its text

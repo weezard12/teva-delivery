@@ -72,7 +72,7 @@ def test_an_order_goes_from_packing_to_pickup(ready: Services, clock: ManualCloc
     ours = [
         status for status in history.statuses if status.comment and OWN_MARKER in status.comment
     ]
-    assert [status.title for status in ours] == ["הועבר ל-Cargo", "ממתין לאיסוף"]
+    assert [status.title for status in ours] == ["הודפס למחסן", "הועבר ל-Cargo", "ממתין לאיסוף"]
 
 
 def test_a_finished_order_is_never_shipped_or_printed_again(

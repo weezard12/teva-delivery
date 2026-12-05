@@ -20,7 +20,13 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 
-from ..core.config import DEFAULT_SHIPPING_RULES, Settings, ShippingRule, split_list
+from ..core.config import (
+    DEFAULT_SHIPPING_RULES,
+    PACKING_STATUS,
+    Settings,
+    ShippingRule,
+    split_list,
+)
 from ..domain.enums import Category, ShippingProfile
 from ..domain.errors import ServiceError
 from ..domain.hebrew.text import normalize
@@ -52,6 +58,9 @@ MATCH_FIELDS = {
     Category.SELF_PICKUP: "match_self_pickup",
 }
 ONE_PURPOSE = "כל סטטוס בקונימבו משמש למטרה אחת בלבד."
+PACKING_FIELD = "status_preparing"
+# What the settings screen calls the button that reads the store's status names.
+LEARN_STATUSES = "למידת הסטטוסים מהחנות"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +103,9 @@ class WarehouseConfig(BaseModel):
     match_pickup_points: str = Field(default="", max_length=200)
     match_regular: str = Field(default="", max_length=200)
     match_self_pickup: str = Field(default="", max_length=200)
-    # Optional: set when packing starts, so the office sees the warehouse has the order.
+    # The status of an order that is being packed: written to every order of a package when
+    # its packing starts, and kept in the warehouse's hands when someone set it by hand. Empty
+    # only in settings saved while it was optional, or when the environment says so.
     status_preparing: str = Field(default="", max_length=200)
     # The status whose change makes Konimbo's Cargo integration send the order to Cargo. It
     # may be the awaiting pickup status itself.
@@ -139,6 +150,9 @@ class WarehouseConfig(BaseModel):
         "match_pickup_points",
         "match_regular",
         "match_self_pickup",
+        # Written to Konimbo as they are: a stray space would be a name the store lacks.
+        "status_preparing",
+        "status_transmit",
     )
     @classmethod
     def trimmed(cls, value: str) -> str:
@@ -205,6 +219,17 @@ class WarehouseConfig(BaseModel):
 
     @classmethod
     def from_settings(cls, settings: Settings) -> WarehouseConfig:
+        try:
+            return cls._from(settings, settings.konimbo_status_preparing)
+        except ValidationError:
+            if "konimbo_status_preparing" in settings.model_fields_set:
+                raise
+            # The built-in packing status is a name this deployment uses for something else
+            # (a stage, say): the service still starts, without one, and the screen warns.
+            return cls._from(settings, "")
+
+    @classmethod
+    def _from(cls, settings: Settings, status_preparing: str) -> WarehouseConfig:
         demo = settings.mode == "demo"
         return cls(
             status_awaiting_inventory=settings.konimbo_status_awaiting_inventory,
@@ -216,7 +241,7 @@ class WarehouseConfig(BaseModel):
             match_pickup_points=settings.konimbo_match_pickup_points,
             match_regular=settings.konimbo_match_regular,
             match_self_pickup=settings.konimbo_match_self_pickup,
-            status_preparing=settings.konimbo_status_preparing,
+            status_preparing=status_preparing,
             status_transmit=settings.konimbo_status_transmit
             or (DEMO_TRANSMIT_STATUS if demo else ""),
             transmit_on=settings.transmit_on,
@@ -310,6 +335,16 @@ class WarehouseConfig(BaseModel):
         return self.status_transmit
 
     @property
+    def transmits_at_claim(self) -> bool:
+        """Packing start is also when the order is sent to Cargo, through its Konimbo status:
+        the order that carries the shipment then gets that status, not the packing status."""
+        return (
+            self.shipment_source == "konimbo"
+            and self.transmit_on == "claim"
+            and self.transmit_status is not None
+        )
+
+    @property
     def own_statuses(self) -> frozenset[str]:
         """Statuses the service itself sets while the order is still the warehouse's."""
         return frozenset(
@@ -343,8 +378,76 @@ class WarehouseConfig(BaseModel):
         return ShippingProfile.EXPRESS
 
 
+class SettingsWarning(BaseModel):
+    """Something in the settings an admin should look at; ``value`` is what ``field`` would
+    be set to, when there is one answer."""
+
+    code: str
+    text: str
+    field: str | None = None
+    value: str | None = None
+
+
+def packing_warnings(
+    config: WarehouseConfig, expected: str, known: frozenset[str] | None = None
+) -> list[SettingsWarning]:
+    """Whether an order that is being packed gets the status the office expects it to have.
+
+    ``known`` holds the status names seen on the store's orders (``None``: not checked, the
+    store is not the real one or nothing was read yet); a name that is not among them may be
+    spelled differently from Konimbo's, which would then only add a line to the history."""
+    found: list[SettingsWarning] = []
+    actual = config.status_preparing
+    if not actual:
+        found.append(
+            SettingsWarning(
+                code="packing_status_missing",
+                text=(
+                    "כשהאריזה מתחילה לא נכתב שום סטטוס לקונימבו. הזמנה שנארזת צריכה להיות "
+                    f'בסטטוס "{expected}".'
+                ),
+                field=PACKING_FIELD,
+                value=expected,
+            )
+        )
+    elif actual != expected:
+        found.append(
+            SettingsWarning(
+                code="packing_status_differs",
+                text=(f'הזמנה שנארזת עוברת בקונימבו לסטטוס "{actual}", ולא לסטטוס "{expected}".'),
+                field=PACKING_FIELD,
+                value=expected,
+            )
+        )
+    if config.transmits_at_claim and config.transmit_status != expected:
+        found.append(
+            SettingsWarning(
+                code="packing_status_transmit",
+                text=(
+                    "כשהאריזה מתחילה, הזמנה שנשלחת ב-Cargo עוברת לסטטוס ששולח אותה ל-Cargo "
+                    f'("{config.transmit_status}"), ולא לסטטוס "{expected}".'
+                ),
+            )
+        )
+    if actual and known is not None and actual not in known:
+        found.append(
+            SettingsWarning(
+                code="packing_status_unseen",
+                text=(
+                    f'הסטטוס "{actual}" עוד לא נראה באף הזמנה מהחנות. בדקו שהוא כתוב בדיוק '
+                    f'כמו בקונימבו, או לחצו על "{LEARN_STATUSES}".'
+                ),
+            )
+        )
+    return found
+
+
 class RuntimeConfig:
-    """Reads the warehouse settings once and again whenever an admin saves them."""
+    """Reads the warehouse settings once and again whenever an admin saves them.
+
+    Safe mode and normal mode read the same Konimbo and share one of these (and so one stored
+    row, in the primary database): what the office sets up while trying things in safe mode is
+    what normal mode then works by."""
 
     def __init__(self, settings: Settings, db: Database) -> None:
         self.settings = settings
@@ -353,6 +456,11 @@ class RuntimeConfig:
         self._cached: WarehouseConfig | None = None
         self.defaults = WarehouseConfig.from_settings(settings)
 
+    @property
+    def packing_status(self) -> str:
+        """The status the office expects an order that is being packed to have."""
+        return self.settings.konimbo_status_preparing.strip() or PACKING_STATUS
+
     def current(self) -> WarehouseConfig:
         with self._lock:
             if self._cached is not None:
@@ -360,15 +468,33 @@ class RuntimeConfig:
         with self.db.session() as session:
             row = session.get(RuntimeSetting, SETTINGS_KEY)
             stored = dict(row.value) if row is not None else {}
-        merged = {**self.defaults.model_dump(), **upgraded(stored, self.defaults)}
-        try:
-            config = WarehouseConfig.model_validate(merged)
-        except ValidationError:
-            # A stored value no longer validates (for example after an upgrade): use defaults.
-            config = self.defaults
+        config = self._read(upgraded(stored, self.defaults))
         with self._lock:
             self._cached = config
         return config
+
+    def _read(self, stored: dict[str, Any]) -> WarehouseConfig:
+        """The stored settings over the defaults. Settings saved while the packing status was
+        optional hold an empty one, which now takes the default; when that default is a name
+        these settings use for something else, they stay as they were saved (the settings
+        screen warns) rather than be dropped."""
+        base = self.defaults.model_dump()
+        without = {key: value for key, value in stored.items() if key != PACKING_FIELD}
+        attempts = [stored, {**stored, PACKING_FIELD: ""}]
+        if not str(stored.get(PACKING_FIELD, "")).strip():
+            attempts.insert(0, without)
+        for attempt in attempts:
+            try:
+                return WarehouseConfig.model_validate({**base, **attempt})
+            except ValidationError:
+                continue
+        # A stored value no longer validates (for example after an upgrade): use defaults.
+        return self.defaults
+
+    def forget(self) -> None:
+        """The stored row changed underneath (the modes' settings were brought together)."""
+        with self._lock:
+            self._cached = None
 
     def update(self, changes: dict[str, Any], *, actor: str, now: datetime) -> WarehouseConfig:
         merged = {**self.current().model_dump(), **changes}
@@ -377,6 +503,16 @@ class RuntimeConfig:
         except ValidationError as error:
             first = error.errors()[0]
             raise ServiceError("settings_invalid", message=_message(first)) from None
+        if PACKING_FIELD in changes and not config.status_preparing:
+            # It can be another status, never none: an order being packed would stay where
+            # it was, and the office could not tell that the warehouse has it.
+            raise ServiceError(
+                "settings_invalid",
+                message=(
+                    "ההגדרות לא נשמרו: צריך סטטוס להזמנה שנארזת "
+                    f'(בדרך כלל "{self.packing_status}").'
+                ),
+            )
         stored = config.model_dump(mode="json")
         with self.db.session(write=True) as session:
             row = session.get(RuntimeSetting, SETTINGS_KEY, with_for_update=True)
@@ -404,7 +540,9 @@ def upgraded(stored: dict[str, Any], defaults: WarehouseConfig) -> dict[str, Any
     """Settings saved before the stages were told apart by the shipping method, brought up to
     date: a value still at its old default takes the new one, and a stage whose status no other
     stage shares keeps taking every order of it (no shipping text), as it did."""
-    if not stored or STAGES_FIELD in stored:
+    if not stored or STAGES_FIELD in stored or "status_regular" not in stored:
+        # Nothing saved, saved with the stages, or a few values only (never a whole set of
+        # settings from before the stages, which always named the regular statuses).
         return stored
     result = dict(stored)
     for key, old in OLD_DEFAULTS.items():

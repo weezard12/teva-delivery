@@ -110,8 +110,11 @@ Each step can be checked on the screen before the next one.
    screen. Link a real shipment by hand on a test order and print its label.
 7. **Normal mode, one order first.** Only after the mock store and safe mode worked. On the
    settings screen choose *a trial of normal mode* and give the number of one real order (up
-   to ten): every other order is locked, on the screens and in the service, until an admin
-   chooses a mode again. Choose the status names again (each mode keeps its own settings).
+   to ten), or choose every order that is in the packing-started status (`הודפס למחסן`) and
+   move one order to it in Konimbo's admin: every other order is locked, on the screens and
+   in the service, until an admin chooses a mode again. The settings are the ones safe mode
+   worked by (the two modes share them); the screen warns if an order being packed would get
+   another status than `הודפס למחסן`.
    Pack that order end to end, confirming each write the screen asks about, and check in
    Konimbo's admin that its history has the transmit status, the Cargo shipment and awaiting
    pickup, each line starting with `[מחסן #…]`, and that no other order changed. The packing
@@ -196,7 +199,8 @@ By hand:
    Deploy. The settings screen lists Konimbo and the mock store apart, with a switch for
    admins; the mock store's queue fills with the test orders within a minute.
 3. **Switching.** On the settings screen an admin chooses the mock store, safe mode, a trial
-   of normal mode (chosen orders only) or normal mode. Every warehouse screen says which one
+   of normal mode (chosen orders, or the orders in the packing-started status, only) or
+   normal mode. Every warehouse screen says which one
    it serves, and shows a notice while it is not normal mode for every order.
 4. **Starting over.** In mock mode, the settings screen has "התחלה מחדש של החנות המדומה" for
    admins: how many orders of each category, products and units per order, notes, duplicates
