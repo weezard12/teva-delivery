@@ -181,7 +181,8 @@ by default, limits it to the orders created in the last days):
 Real orders repeat themselves: the office can write the same comment on two statuses, and an
 order can hold the same upgrade twice. A repeated comment is one note, a repeated item or
 upgrade is a line of its own (`#2`), and every text is cut to its column's length (PostgreSQL
-refuses a longer one). Each order is saved in a savepoint of its own: one that still cannot be
+refuses a longer one), without control characters (PostgreSQL refuses a NUL) and with half an
+emoji shown as "�" (no database stores one). Each order is saved in a savepoint of its own: one that still cannot be
 saved is left out and logged (its number, the error's type and where it happened), the others
 are imported, and the run is `partial` with `orders_not_imported`, so orders that were not
 seen never leave the queue. A failure the import did not expect is recorded as a failed run

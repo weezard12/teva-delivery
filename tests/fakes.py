@@ -1,6 +1,8 @@
 """Providers that misbehave on purpose, built on the demo ones."""
 
 import re
+from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 from teva_delivery.domain.errors import ProviderError
@@ -70,6 +72,49 @@ class FlakyStore(DemoStore):
             self.lose_next_answer = False
             raise ProviderError("konimbo_unavailable", retryable=True, sent=True)
         return result
+
+
+class InterruptedStore(DemoStore):
+    """Konimbo that stops answering partway through a listing, leaves orders off a listing
+    (it shifted while the import paged) or fails to answer for one order, on request."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # The listing of this status fails with this code after so many orders.
+        self.cut: tuple[str, int, str] | None = None
+        self.hidden: set[str] = set()
+        self.unreadable: set[str] = set()
+
+    def list_orders(
+        self,
+        status: str | None,
+        created_after: datetime | None,
+        *,
+        payment_status: str | None = None,
+        limit: int | None = None,
+        reserve: int = 0,
+    ) -> Iterator[StoreOrder]:
+        listed = super().list_orders(
+            status, created_after, payment_status=payment_status, limit=limit, reserve=reserve
+        )
+        given = 0
+        for order in listed:
+            if self.cut is not None and self.cut[0] == status and given >= self.cut[1]:
+                raise ProviderError(self.cut[2], retryable=True, sent=False)
+            if order.id in self.hidden:
+                continue
+            given += 1
+            yield order
+
+    def get_order(self, order_id: str) -> StoreOrder:
+        if order_id in self.unreadable:
+            raise ProviderError("konimbo_unavailable", retryable=True, sent=False)
+        return super().get_order(order_id)
+
+    def forget(self, order_id: str) -> None:
+        """The order is gone from Konimbo (Konimbo answers 404 for it)."""
+        with self._lock:
+            del self._orders[order_id]
 
 
 class CatalogStore(DemoStore):

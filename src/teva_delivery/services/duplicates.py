@@ -274,14 +274,19 @@ class Duplicates:
             ):
                 # A payment question is not settled by putting orders in one box.
                 raise ServiceError("consolidation_blocked")
-        # The oldest order leads; the most urgent category wins.
-        fulfillments.sort(key=lambda item: item.queued_at)
-        primary = fulfillments[0]
+        # The package of the most urgent category leads (the oldest of them on a tie), and
+        # with it its order and its way of leaving: a self-pickup order packed with a home
+        # delivery leaves by courier, and the order Konimbo sends to Cargo is the delivery.
+        # The box keeps the oldest order's time in the queue.
         order_rank = {category: index for index, category in enumerate(QUEUE_CATEGORIES)}
-        primary.category = min(
-            (Category(item.category) for item in fulfillments),
-            key=lambda category: order_rank.get(category, 99),
+        fulfillments.sort(
+            key=lambda item: (
+                order_rank.get(Category(item.category), len(order_rank)),
+                item.queued_at,
+            )
         )
+        primary = fulfillments[0]
+        primary.queued_at = min(item.queued_at for item in fulfillments)
         for other in fulfillments[1:]:
             for order in list(other.orders):
                 order.fulfillment_id = primary.id
@@ -322,6 +327,12 @@ class Duplicates:
     ) -> None:
         now = self.context.now()
         config = self.context.config()
+        for fulfillment in fulfillments:
+            order_ids = {order.id for order in fulfillment.orders}
+            if order_ids & chosen and not order_ids <= chosen:
+                # The package also holds an order nobody marked (it was consolidated with
+                # it): cancelling the package would drop that order from the warehouse too.
+                raise ServiceError("duplicate_shares_package")
         for fulfillment in fulfillments:
             order_ids = {order.id for order in fulfillment.orders}
             if not order_ids & chosen:

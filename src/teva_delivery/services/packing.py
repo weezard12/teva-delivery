@@ -282,9 +282,22 @@ class Packing:
                 PackingEvent.kind == EventKind.LINE_CONFIRMED,
                 PackingEvent.line_id == request.line_id,
             )
+            # Asked about one product: say so if it is gone from the order.
+            self._line(fulfillment, request.line_id)
         else:
             query = query.where(PackingEvent.kind.in_(list(UNDOABLE)))
-        event = session.scalars(query.order_by(PackingEvent.id.desc()).limit(1)).first()
+        # The latest step whose effect is still there. One undone by its own button (a note
+        # unconfirmed, a missing report taken back), or overtaken (stock arrived, the product
+        # was removed in Konimbo), is passed over: undoing it would change nothing while
+        # saying it did, and leave the step the packer meant in place.
+        event = next(
+            (
+                candidate
+                for candidate in session.scalars(query.order_by(PackingEvent.id.desc()))
+                if self._still_applies(fulfillment, candidate)
+            ),
+            None,
+        )
         if event is None:
             raise ServiceError("nothing_to_undo")
         event.reverted = True
@@ -336,6 +349,39 @@ class Packing:
                 data = {"line_id": line.id}
         return Outcome(message=speech, speech=speech, data=data)
 
+    @staticmethod
+    def _still_applies(fulfillment: Fulfillment, event: PackingEvent) -> bool:
+        """Whether undoing this step would change anything now."""
+        if event.kind == EventKind.NOTE_CONFIRMED:
+            note = next((note for note in fulfillment.notes if note.id == event.note_id), None)
+            return note is not None and note.confirmed_at is not None
+        line = next((line for line in fulfillment.lines if line.id == event.line_id), None)
+        if line is None or line.removed:
+            return False
+        if event.kind == EventKind.LINE_CONFIRMED:
+            return line.confirmed > 0
+        return line.missing > 0
+
+    @staticmethod
+    def _mark_undone(
+        session: Session, fulfillment: Fulfillment, kind: EventKind, **match: int
+    ) -> int | None:
+        """A step undone by its own button: it is no longer there for "undo" to take back.
+        Returns the latest such step, which the new event names."""
+        events = session.scalars(
+            select(PackingEvent)
+            .where(
+                PackingEvent.fulfillment_id == fulfillment.id,
+                PackingEvent.kind == kind,
+                PackingEvent.reverted.is_(False),
+                *(getattr(PackingEvent, name) == value for name, value in match.items()),
+            )
+            .order_by(PackingEvent.id.desc())
+        ).all()
+        for event in events:
+            event.reverted = True
+        return events[0].id if events else None
+
     # Notes.
 
     def _note(self, fulfillment: Fulfillment, note_id: int | None) -> Note:
@@ -385,7 +431,16 @@ class Packing:
             raise ServiceError("nothing_to_undo")
         note.confirmed_at = None
         note.confirmed_by = None
-        self._log(session, actor, fulfillment, request, EventKind.NOTE_UNCONFIRMED, note_id=note.id)
+        undone = self._mark_undone(session, fulfillment, EventKind.NOTE_CONFIRMED, note_id=note.id)
+        self._log(
+            session,
+            actor,
+            fulfillment,
+            request,
+            EventKind.NOTE_UNCONFIRMED,
+            note_id=note.id,
+            reverts_id=undone,
+        )
         return Outcome(
             message="האישור בוטל.", speech="ביטלתי את האישור של ההוראה.", data={"note_id": note.id}
         )
@@ -448,7 +503,18 @@ class Packing:
             raise ServiceError("nothing_to_undo")
         line.missing = 0
         line.missing_reason = None
-        self._log(session, actor, fulfillment, request, EventKind.MISSING_CLEARED, line_id=line.id)
+        undone = self._mark_undone(
+            session, fulfillment, EventKind.MISSING_REPORTED, line_id=line.id
+        )
+        self._log(
+            session,
+            actor,
+            fulfillment,
+            request,
+            EventKind.MISSING_CLEARED,
+            line_id=line.id,
+            reverts_id=undone,
+        )
         speech = f"ביטלתי את הדיווח שחסר {line.title}."
         return Outcome(message=speech, speech=speech, data={"line_id": line.id})
 

@@ -45,6 +45,7 @@ from ..domain.ports import (
     StoreProduct,
     StoreStatus,
 )
+from ..domain.text import storable
 from .product_images import KONIMBO_CDN
 
 logger = logging.getLogger("teva_delivery.konimbo")
@@ -68,7 +69,7 @@ READ_PATHS = re.compile(r"/orders(/\d{1,20})?|/items(/\d{1,20})?")
 def _text(value: object, limit: int = 500) -> str | None:
     if value is None:
         return None
-    text = str(value).strip()
+    text = storable(str(value)).strip()
     return text[:limit] or None
 
 
@@ -183,7 +184,7 @@ def parse_order(data: dict[str, Any]) -> StoreOrder:
         quantity = _quantity(upgrade.get("quantity") or 1)
         if quantity <= 0:
             continue
-        key = unique(f"upgrade:{upgrade.get('item_id')}:{topic}:{title}")
+        key = unique(f"upgrade:{_text(upgrade.get('item_id'), 40)}:{topic}:{title}")
         lines.append(
             StoreLine(
                 key=key,

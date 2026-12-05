@@ -231,6 +231,13 @@ def test_a_print_passes_the_employee_session_on() -> None:
         (409, "printer_not_accepting", "print_failed", False),
         (422, "cargo_link_invalid", "label_unavailable", False),
         (502, "cargo_unavailable", "label_unavailable", False),
+        (502, "cargo_label_invalid", "label_unavailable", False),
+        # Handing the job to CUPS failed or timed out: it may be printing.
+        (502, "print_outcome_unknown", "print_outcome_unknown", True),
+        # The label could not be turned into a print job: nothing reached the queue.
+        (502, "render_failed", "print_failed", False),
+        (500, "unsupported_language", "print_failed", False),
+        (413, "label_too_large", "print_failed", False),
         (503, "cups_unavailable", "printer_unavailable", False),
         (500, "internal_error", "print_outcome_unknown", True),
     ],

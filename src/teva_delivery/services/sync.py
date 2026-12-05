@@ -438,11 +438,21 @@ class Sync:
         self._follow_status(session, fulfillment, row, category, failed_payment, config)
         lines_changed = self._sync_lines(session, fulfillment, row, store_order)
         self._sync_notes(session, fulfillment, row, store_order)
-        if lines_changed and fulfillment.state == FulfillmentState.PACKING:
+        if lines_changed and (
+            fulfillment.state == FulfillmentState.PACKING or self._has_progress(fulfillment)
+        ):
+            # Also an order paused, skipped or waiting for stock with products in its box:
+            # whoever resumes it must check them (a product removed, a quantity lowered).
             fulfillment.upstream_warning = "store_order_changed"
             log_event(session, fulfillment, EventKind.UPSTREAM_CHANGED, actor=SYSTEM_ACTOR, now=now)
         changed(session, self.context.events, fulfillment, now)
         return "updated"
+
+    @staticmethod
+    def _has_progress(fulfillment: Fulfillment) -> bool:
+        return any(line.confirmed for line in fulfillment.lines) or any(
+            note.confirmed_at for note in fulfillment.notes
+        )
 
     def _restore_to_scope(
         self, session: Session, fulfillment: Fulfillment, category: Category
