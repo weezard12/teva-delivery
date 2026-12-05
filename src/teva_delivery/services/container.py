@@ -10,8 +10,10 @@ from .duplicates import Duplicates
 from .jobs import StoreJobs
 from .overview import Overview
 from .packing import Packing
+from .photos import CustomerEmails, Photos
 from .presenter import Presenter
 from .printing import Printing
+from .recordings import Recordings
 from .shipments import Shipments
 from .stock import Stock
 from .sync import Sync
@@ -36,6 +38,9 @@ class Services:
     duplicates: Duplicates
     aliases: Aliases
     overview: Overview
+    recordings: Recordings
+    photos: Photos
+    emails: CustomerEmails
     worker: Worker
 
 
@@ -50,6 +55,7 @@ def build_services(context: Context) -> Services:
     voice = Voice(context, work, presenter)
     sync = Sync(context)
     stock = Stock(context, sync)
+    emails = CustomerEmails(context)
     settings = context.settings
     worker = Worker(
         context,
@@ -58,6 +64,7 @@ def build_services(context: Context) -> Services:
             JobKind.KONIMBO_NOTE: jobs.run_write,
             JobKind.KONIMBO_FIND_SHIPMENT: jobs.run_find,
             JobKind.CARGO_CREATE_SHIPMENT: shipments.run_create,
+            JobKind.CUSTOMER_EMAIL: emails.run,
         },
         [
             # Only the store the screens serve imports: safe and normal mode share one token.
@@ -98,5 +105,8 @@ def build_services(context: Context) -> Services:
         duplicates=Duplicates(context),
         aliases=Aliases(context),
         overview=Overview(context, sync),
+        recordings=Recordings(context),
+        photos=Photos(context, packing, presenter),
+        emails=emails,
         worker=worker,
     )

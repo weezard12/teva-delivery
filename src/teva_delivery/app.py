@@ -25,10 +25,12 @@ from .providers.factory import (
     close_providers,
 )
 from .providers.konimbo import KonimboClient
+from .providers.video import VideoTools
 from .providers.workspace_auth import auth_client
 from .services.container import Services, build_services
 from .services.context import Context, Providers
 from .services.events import EventBus
+from .services.media_worker import MediaWorker
 from .services.shared_settings import bring_together
 from .services.stores import Stores
 
@@ -100,6 +102,12 @@ def create_app(
     own_mock = mock is not None and mock_database is None
     own_safe = safe is not None and safe_database is None
     run_worker = config.worker_enabled if start_worker is None else start_worker
+    # Joins clips and deletes old media for every mode, in a thread of its own.
+    media_worker = MediaWorker(
+        lambda: [stack.context for stack in stores.all()],
+        VideoTools(),
+        cap_gb=lambda: stores.primary.context.config().media_cap_gb,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -149,6 +157,8 @@ def create_app(
             if run_worker:
                 for stack in stores.all():
                     stack.worker.start()
+                if context.providers.media is not None:
+                    media_worker.start()
             if config.auth_url is None:
                 yield
                 return
@@ -158,6 +168,7 @@ def create_app(
                 app.state.auth_client = client
                 yield
         finally:
+            media_worker.stop()
             for stack in stores.all():
                 stack.worker.stop()
             if own_providers:
@@ -183,6 +194,7 @@ def create_app(
         openapi_url="/api/openapi.json",
     )
     app.state.stores = stores
+    app.state.media_worker = media_worker
     app.state.logbook = book
     app.add_middleware(RequestContextMiddleware)
     register_error_handlers(app)

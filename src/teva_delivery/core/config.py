@@ -18,6 +18,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 from ..domain.enums import Category, ShippingProfile
+from ..domain.media import valid_email
 
 _SERVICE_KEY = re.compile(r"[!-~]{32,512}")
 MIN_SYNC_INTERVAL = 30
@@ -214,6 +215,31 @@ class Settings(BaseSettings):
     # claude-haiku-5-5 answers faster and costs less.
     ai_model: str = Field(default="claude-opus-5-5", min_length=1, max_length=100)
 
+    # Packing clips and package photos: an S3 bucket (Garage next to the service, or any S3
+    # server). Demo mode keeps them in <data_dir>/media when no bucket is set. Without one in
+    # live mode, recording and photos stay off and the settings screen says why.
+    storage_url: AnyHttpUrl | None = None
+    storage_bucket: str = Field(
+        default="teva-packing", min_length=3, max_length=63, pattern=r"^[a-z0-9][a-z0-9.-]+$"
+    )
+    storage_region: str = Field(default="garage", min_length=1, max_length=40)
+    storage_access_key: SecretStr = SecretStr("")
+    storage_secret_key: SecretStr = SecretStr("")
+
+    # The customer email with the package photo. "none": each email is kept on its order as
+    # not sent. "smtp": any provider that offers SMTP. Only normal mode ever sends one, and
+    # only once an admin turned "שליחת תמונה ללקוח" on.
+    mail_provider: Literal["none", "smtp"] = "none"
+    mail_from: str = Field(default="", max_length=200)
+    mail_from_name: str = Field(default="לוין טבע", max_length=100)
+    mail_reply_to: str = Field(default="", max_length=200)
+    mail_smtp_host: str = Field(default="", max_length=200)
+    mail_smtp_port: int = Field(default=587, ge=1, le=65535)
+    # starttls on 587, ssl on 465; none only for a relay inside the server.
+    mail_smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    mail_smtp_username: str = Field(default="", max_length=200)
+    mail_smtp_password: SecretStr = SecretStr("")
+
     # Packing.
     lease_seconds: int = Field(default=180, ge=30, le=3600)
     worker_enabled: bool = True
@@ -231,6 +257,7 @@ class Settings(BaseSettings):
         "konimbo_mock_url",
         "printer_url",
         "stt_url",
+        "storage_url",
         "cargo_customer_code_express",
         "cargo_customer_code_box",
         mode="before",
@@ -323,6 +350,34 @@ class Settings(BaseSettings):
                 "TEVA_KONIMBO_SAFE_DATABASE must differ from TEVA_POSTGRES_DATABASE and "
                 "TEVA_KONIMBO_MOCK_DATABASE."
             )
+        storage_keys = (
+            self.storage_access_key.get_secret_value(),
+            self.storage_secret_key.get_secret_value(),
+        )
+        if self.storage_url is not None and not all(storage_keys):
+            raise ValueError(
+                "TEVA_STORAGE_URL requires TEVA_STORAGE_ACCESS_KEY and TEVA_STORAGE_SECRET_KEY."
+            )
+        if self.storage_url is not None and any(
+            part is not None
+            for part in (
+                self.storage_url.username,
+                self.storage_url.password,
+                self.storage_url.query,
+            )
+        ):
+            raise ValueError("TEVA_STORAGE_URL is the S3 server's address, without keys.")
+        if self.mail_provider == "smtp":
+            if not self.mail_smtp_host or not valid_email(self.mail_from):
+                raise ValueError(
+                    "TEVA_MAIL_PROVIDER=smtp requires TEVA_MAIL_SMTP_HOST and TEVA_MAIL_FROM."
+                )
+            if bool(self.mail_smtp_username) != bool(self.mail_smtp_password.get_secret_value()):
+                raise ValueError(
+                    "Set TEVA_MAIL_SMTP_USERNAME and TEVA_MAIL_SMTP_PASSWORD together."
+                )
+        if self.mail_reply_to and not valid_email(self.mail_reply_to):
+            raise ValueError("TEVA_MAIL_REPLY_TO must be an email address.")
         if self.ai_provider == "anthropic" and not self.anthropic_api_key.get_secret_value():
             raise ValueError("TEVA_AI_PROVIDER=anthropic requires TEVA_ANTHROPIC_API_KEY.")
         return self
@@ -375,6 +430,15 @@ class Settings(BaseSettings):
     @property
     def konimbo_mock_base_url(self) -> str:
         return str(self.konimbo_mock_url).rstrip("/") if self.konimbo_mock_url else ""
+
+    @property
+    def storage_configured(self) -> bool:
+        return self.storage_url is not None
+
+    @property
+    def media_directory(self) -> Path:
+        """Demo mode's media folder, when no bucket is set."""
+        return self.data_dir / "media"
 
     @property
     def cargo_create_missing(self) -> list[str]:

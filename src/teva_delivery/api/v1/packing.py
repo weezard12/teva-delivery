@@ -10,6 +10,7 @@ from fastapi import APIRouter, File, Form, Response, UploadFile
 
 from ...domain.enums import ActionSource, Category
 from ...domain.errors import ServiceError
+from ...domain.media import media_id
 from ...services.packing import ActionInput
 from ...services.views import (
     ActionResult,
@@ -19,14 +20,16 @@ from ...services.views import (
     WorkView,
 )
 from ...services.voice import MAX_AUDIO_BYTES
-from ..dependencies import Actor, Credentials, ServicesDep
+from ..dependencies import Actor, Credentials, ServicesDep, StoresDep
 from .schemas import KEY_PATTERN, ActionBody, ChooseBody, SkipBody, VoiceTextBody
 
 router = APIRouter()
 
 
 @router.get("/product-images/{store}/{item_id}")
-def product_image(services: ServicesDep, actor: Actor, store: str, item_id: str) -> Response:
+def product_image(stores: StoresDep, actor: Actor, store: str, item_id: str) -> Response:
+    # Any mode's: the review of packing clips shows packages of every mode.
+    services = stores.stack_for(store) or stores.active()
     picture = services.presenter.product_image(store, item_id)
     return Response(
         picture.content,
@@ -111,6 +114,7 @@ def act(
         print_mode=body.print_mode,
         source=ActionSource.MANUAL,
         idempotency_key=body.idempotency_key,
+        photo_id=media_id(body.photo_id) if body.photo_id else None,
     )
     return services.work.act(
         actor, fulfillment_id, request, credentials=credentials, auto_next=body.auto_next

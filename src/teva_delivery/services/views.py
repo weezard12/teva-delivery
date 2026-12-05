@@ -13,6 +13,7 @@ from ..domain.enums import (
     LineStatus,
     NoteKind,
     NoteSource,
+    PhotoState,
     PrintMode,
     PrintState,
     ShipmentState,
@@ -132,6 +133,35 @@ class ClarificationView(BaseModel):
     candidates: list[int]
 
 
+class PhotoView(BaseModel):
+    """A package photo, or the packer's reason for none. The image is fetched by its ID."""
+
+    id: str
+    state: PhotoState
+    actor: str
+    taken_at: datetime
+    confirmed_at: datetime | None
+    reason: str | None
+    # The image is kept (a skipped photo has none, and old ones are deleted by retention).
+    has_image: bool
+
+
+class PhotoStep(BaseModel):
+    """The photo at the end of packing, as the packing screen shows it."""
+
+    # The photo is on in the settings and the media storage is configured.
+    enabled: bool
+    # Finishing waits for a confirmed photo or a reason for none.
+    required: bool
+    # A photo was confirmed, or skipped with a reason, since the package was last reopened.
+    done: bool
+    draft: PhotoView | None
+    confirmed: PhotoView | None
+    skipped: PhotoView | None
+    # When the order is marked packed, the confirmed photo is emailed to the customer.
+    emails: bool
+
+
 class FulfillmentView(BaseModel):
     id: int
     version: int
@@ -159,6 +189,11 @@ class FulfillmentView(BaseModel):
     completed_at: datetime | None
     # Whether the screen should print the label now (automatic printing is on and due).
     auto_print_due: bool
+    # The package photo step; ``None`` while the photo is off.
+    photo: PhotoStep | None = None
+    # Whether the packing screen should film this package now (recording is on and the
+    # storage is configured): the screen still asks for the camera itself.
+    recording: bool = False
 
 
 class QueueItem(BaseModel):
@@ -375,6 +410,24 @@ class StockView(BaseModel):
     awaiting_orders: int
 
 
+class MediaInfo(BaseModel):
+    """What the packing screen needs to film and photograph, and what the settings screen
+    warns about. ``storage``: the media storage is configured; ``mail``: a mail provider is."""
+
+    storage: bool
+    recording: bool
+    photo: bool
+    photo_required: bool
+    photo_email: bool
+    mail: bool
+    # The customer email is sent from this mode (normal mode writing, or the demo store).
+    mail_sends: bool
+    piece_seconds: int
+    idle_minutes: int
+    max_piece_bytes: int
+    max_photo_bytes: int
+
+
 class Readiness(BaseModel):
     ready: bool
     missing: list[str]
@@ -464,3 +517,5 @@ class InfoView(BaseModel):
     # The service reads what the open microphone hears (``hands_free`` on the voice requests). A
     # screen newer than the service must not offer it: the service would read it as asked for.
     voice_hands_free: bool = True
+    # Packing clips and the package photo (docs/recordings.md).
+    media: MediaInfo | None = None

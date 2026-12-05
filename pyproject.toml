@@ -10,6 +10,8 @@ requires-python = ">=3.15"
 dependencies = [
   "alembic>=1.16,<2",
   "anthropic>=2.14,<3",
+  # The media storage (packing clips, package photos): any S3 server, Garage in production.
+  "boto3>=1.44,<2",
   "fastapi>=0.165,<1",
   "httpx>=0.28,<1",
   # FastAPI 0.165 imports opentelemetry._logs, deprecated in 1.46.
@@ -87,7 +89,7 @@ mypy_path = "src"
 exclude = ["^stt/"]
 
 [[tool.mypy.overrides]]
-module = ["alembic.*"]
+module = ["alembic.*", "boto3.*", "botocore.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
@@ -96,6 +98,7 @@ pythonpath = ["src", "."]
 addopts = ["--strict-config", "--strict-markers", "-ra"]
 markers = [
   "postgres: needs a PostgreSQL server (TEVA_TEST_POSTGRES_URL)",
+  "s3: needs an S3 server (TEVA_TEST_S3_URL, _ACCESS_KEY, _SECRET_KEY, _BUCKET)",
 ]
 filterwarnings = ["error"]
 

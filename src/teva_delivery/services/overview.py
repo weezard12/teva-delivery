@@ -16,6 +16,7 @@ from ..domain.enums import (
 from ..domain.errors import ProviderError, ServiceError, message_for
 from ..domain.hebrew.commands import HelpText
 from ..domain.identity import Principal
+from ..domain.media import IDLE_MINUTES, MAX_PHOTO_BYTES, MAX_PIECE_BYTES, PIECE_SECONDS
 from ..domain.ports import PrintCredentials
 from ..persistence.models import Job, Order, StatusOption, SyncRun
 from .context import Context
@@ -24,7 +25,15 @@ from .presenter import job_view
 from .records import audit
 from .shared_settings import ReplacedSetting, replaced
 from .sync import Sync
-from .views import InfoView, Readiness, SyncRunView, SyncView, TrialOrder, TrialView
+from .views import (
+    InfoView,
+    MediaInfo,
+    Readiness,
+    SyncRunView,
+    SyncView,
+    TrialOrder,
+    TrialView,
+)
 from .warehouse_config import SettingsWarning, WarehouseConfig, packing_warnings
 
 RECENT_RUNS = 20
@@ -170,6 +179,21 @@ class Overview:
                 "note": config.note_title,
             },
             voice_examples=list(HelpText().examples),
+            media=MediaInfo(
+                storage=providers.media is not None,
+                recording=config.recording,
+                photo=config.package_photo,
+                photo_required=config.package_photo and config.package_photo_required,
+                photo_email=config.package_photo and config.photo_email,
+                mail=settings.mail_provider != "none" or demo,
+                mail_sends=providers.mailer is not None
+                and not test_store
+                and not context.store_dry_run,
+                piece_seconds=PIECE_SECONDS,
+                idle_minutes=IDLE_MINUTES,
+                max_piece_bytes=MAX_PIECE_BYTES,
+                max_photo_bytes=MAX_PHOTO_BYTES,
+            ),
         )
 
     def store_readiness(self) -> Readiness:

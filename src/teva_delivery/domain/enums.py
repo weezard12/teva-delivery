@@ -134,6 +134,12 @@ class Action(StrEnum):
     NEXT_ORDER = "next_order"
     PREVIOUS_ORDER = "previous_order"
     PRINT_SHIPPING_LABEL = "print_shipping_label"
+    # The package photo: the screen takes it (the service checks that it may), and a spoken
+    # "אשר תמונה" confirms the one on the screen.
+    TAKE_PACKAGE_PHOTO = "take_package_photo"
+    CONFIRM_PACKAGE_PHOTO = "confirm_package_photo"
+    # No photo of this package, with the packer's reason.
+    SKIP_PACKAGE_PHOTO = "skip_package_photo"
 
 
 class EventKind(StrEnum):
@@ -156,6 +162,8 @@ class EventKind(StrEnum):
     REVIEW_RESOLVED = "review_resolved"
     MERGED = "merged"
     UPSTREAM_CHANGED = "upstream_changed"
+    PHOTO_CONFIRMED = "photo_confirmed"
+    PHOTO_SKIPPED = "photo_skipped"
 
 
 class JobKind(StrEnum):
@@ -164,6 +172,8 @@ class JobKind(StrEnum):
     # Look for the shipment number Konimbo's Cargo integration wrote into the order.
     KONIMBO_FIND_SHIPMENT = "konimbo.find_shipment"
     CARGO_CREATE_SHIPMENT = "cargo.create_shipment"
+    # The package photo, emailed to the customer of one order.
+    CUSTOMER_EMAIL = "customer.email"
 
 
 class JobState(StrEnum):
@@ -237,3 +247,34 @@ class ReviewDecision(StrEnum):
     CONSOLIDATE = "consolidate"
     KEEP_SEPARATE = "keep_separate"
     MARK_DUPLICATE = "mark_duplicate"
+
+
+class ClipState(StrEnum):
+    """Where a packing clip stands. Its pieces are kept until it is ``ready``."""
+
+    RECORDING = "recording"  # pieces are arriving; the screen has not said it ended
+    UPLOADED = "uploaded"  # ended and every piece arrived: waiting to be joined
+    READY = "ready"  # joined into one file; the pieces are gone
+    PARTIAL = "partial"  # the screen went quiet before every piece arrived: joined from what came
+    EMPTY = "empty"  # the screen went quiet before any piece arrived
+    DELETED = "deleted"  # past its retention, or removed to keep storage under its cap
+
+
+class ClipEnd(StrEnum):
+    """Why a clip ended, as the screen says it (``timeout``: the service closed it)."""
+
+    ORDER_CHANGED = "order_changed"  # next, previous, skip, pause or another order opened
+    OVERVIEW = "overview"  # back to the overview, no order on the screen
+    IDLE = "idle"  # no packing action for a while; the next one starts a new clip
+    CLOSED = "closed"  # the page was closed or reloaded
+    CAMERA_LOST = "camera_lost"  # the camera stopped (unplugged, taken by another app)
+    STOPPED = "stopped"  # recording was turned off
+    INTERRUPTED = "interrupted"  # the screen crashed; it sent what it kept when it came back
+    TIMEOUT = "timeout"  # nothing arrived for a long while; closed by the service
+
+
+class PhotoState(StrEnum):
+    DRAFT = "draft"  # taken, waiting for the packer to confirm or take another
+    CONFIRMED = "confirmed"  # kept with the package (and emailed, when that is on)
+    DISCARDED = "discarded"  # another one was taken instead
+    SKIPPED = "skipped"  # no photo, with the packer's reason

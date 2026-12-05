@@ -187,6 +187,15 @@ PAUSE_WORDS = _words("תשהה", "תשהי", "השהה", "השהי", "השהיה
 SKIP_WORDS = _words("דלג", "תדלג", "תדלגי", "דלגי", "דילוג")
 REASON_WORDS = _words("כי", "בגלל", "מפני", "סיבה")
 HELP_WORDS = _words("עזרה", "הוראות שימוש")
+# The package photo: "צלם", "צלם שוב", "תצלם את החבילה"; "אשר תמונה", "תשמור את התמונה".
+PHOTO_VERBS = _words(
+    "צלם", "תצלם", "צלמי", "תצלמי", "צלמו", "תצלמו", "לצלם", "מצלם", "מצלמת", "צילום"
+)
+PHOTO_WORDS = _words("תמונה", "התמונה", "תמונת", "הצילום", "תצלום", "התצלום")
+PHOTO_CONFIRM_VERBS = _words(
+    "אשר", "תאשר", "תאשרי", "אשרי", "מאשר", "מאשרת", "אישור", "שמור", "תשמור", "תשמרי", "שמרי"
+)
+PHOTO_MAX_WORDS = 5
 CANCEL_WORDS = _words("לא", "ביטול", "עזוב", "עזבי", "שכח", "שכחי", "בטל")
 ORDINALS = {
     normalize(word): index
@@ -423,6 +432,22 @@ def answer_clarification(words: list[str], context: OrderContext) -> ParseResult
     return None
 
 
+def photo_command(words: Sequence[str], context: OrderContext, transcript: str) -> Command | None:
+    """Taking or confirming the package photo, in a short sentence that names no product
+    (a "picture frame" in the order stays a product)."""
+    if len(words) > PHOTO_MAX_WORDS:
+        return None
+    confirm = has_any(words, PHOTO_CONFIRM_VERBS) and has_any(words, PHOTO_WORDS)
+    take = has_any(words, PHOTO_VERBS)
+    if not confirm and not take:
+        return None
+    rest = [word for word in content_words(words) if word not in PHOTO_WORDS | PHOTO_VERBS]
+    if rest and find_mentions(rest, context.lines).mentions:
+        return None
+    action = Action.CONFIRM_PACKAGE_PHOTO if confirm else Action.TAKE_PACKAGE_PHOTO
+    return Command(action, words=transcript)
+
+
 def parse(transcript: str, context: OrderContext) -> ParseResult:
     words = tokens(transcript)
     if not words:
@@ -441,6 +466,8 @@ def parse(transcript: str, context: OrderContext) -> ParseResult:
         return ParseResult(help=True)
 
     question = has_any(words, QUESTION_WORDS) or transcript.strip().endswith("?")
+    if not question and (photo := photo_command(words, context, transcript)):
+        return ParseResult(commands=(photo,))
     if (question or has_any(words, READ_VERBS)) and has_any(words, NOTES_WORDS):
         return ParseResult(commands=(Command(Action.READ_ORDER_NOTES, words=transcript),))
     if words[0] == normalize("יש") and has_any(words, NOTES_WORDS) and len(words) <= 3:
@@ -552,5 +579,7 @@ class HelpText:
             "תבטל את המוצר האחרון",
             "תדפיס מדבקה",
             "עבור להזמנה הבאה",
+            "צלם",
+            "אשר תמונה",
         )
     )
