@@ -173,7 +173,10 @@ by default, limits it to the orders created in the last days):
   its orders left the warehouse after the group was made, or its orders already share a
   package) is dismissed by the next import, and the order it held goes back to the queue.
   During a trial of normal mode, a group with an order outside the trial can only be kept
-  separate.
+  separate. Possible duplicates and orders that could go in one box hold their orders; a
+  group that looks like orders placed apart on purpose (`intentional_multiple`) holds them
+  only when an admin turns on `hold_intentional_multiple` (settings screen), which applies
+  to the undecided groups at once.
 
 Real orders repeat themselves: the office can write the same comment on two statuses, and an
 order can hold the same upgrade twice. A repeated comment is one note, a repeated item or

@@ -25,7 +25,6 @@ from sqlalchemy.orm import Session
 from ..domain.duplicates import OrderFacts, address_key, email_key, find_groups, phone_key
 from ..domain.enums import (
     ACTIVE_JOB_STATES,
-    BLOCKING_DUPLICATE_KINDS,
     STAGE_ORDER,
     Category,
     EventKind,
@@ -58,7 +57,7 @@ from ..persistence.models import (
 from ..providers.product_images import download
 from .completion import OWN_MARKER, PURPOSE_INVENTORY, jobs_with
 from .context import Context
-from .duplicates import dismiss_settled
+from .duplicates import apply_hold_setting, dismiss_settled, hold, holds_orders
 from .readings import Asked, Reading
 from .records import audit, changed, log_event, move
 from .warehouse_config import WarehouseConfig
@@ -904,7 +903,7 @@ class Sync:
             ).one_or_none()
             if review is not None:
                 continue
-            blocking = group.kind in BLOCKING_DUPLICATE_KINDS
+            blocking = holds_orders(group.kind, config)
             session.add(
                 DuplicateReview(
                     signature=group.signature,
@@ -922,17 +921,10 @@ class Sync:
                 continue
             for order_id in group.order_ids:
                 fulfillment = by_id[order_id].fulfillment
-                if fulfillment is not None and fulfillment.state == FulfillmentState.READY:
-                    move(
-                        session,
-                        fulfillment,
-                        FulfillmentState.REVIEW,
-                        actor=SYSTEM_ACTOR,
-                        now=now,
-                        reason="duplicate",
-                    )
-                    fulfillment.review_reason = ReviewReason.DUPLICATE
-                    changed(session, self.context.events, fulfillment, now)
+                if fulfillment is not None:
+                    hold(session, self.context, fulfillment, now)
+        # Groups made before the admin changed whether they hold their orders follow it now.
+        apply_hold_setting(session, self.context)
         return created
 
     # Status names for the settings screen.
