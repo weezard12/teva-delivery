@@ -4,12 +4,18 @@ import pytest
 from sqlalchemy import select
 
 from teva_delivery.core.clock import ManualClock
-from teva_delivery.domain.enums import FulfillmentState, ReviewDecision, ReviewStatus
+from teva_delivery.domain.enums import (
+    DuplicateKind,
+    FulfillmentState,
+    ReviewDecision,
+    ReviewStatus,
+)
 from teva_delivery.domain.errors import ServiceError
 from teva_delivery.domain.ports import ProposedAction
 from teva_delivery.persistence.models import DuplicateReview
 from teva_delivery.providers.demo import DemoStore
 from teva_delivery.services.container import Services
+from teva_delivery.services.duplicates import holds_orders
 from teva_delivery.services.views import FulfillmentView, VoiceResult
 
 from ..fakes import ScriptedInterpreter
@@ -348,6 +354,75 @@ def test_a_line_removed_in_konimbo_is_flagged(services: Services) -> None:
     item = next(item for item in queue.items if "20002" in item.order_ids)
     view = services.work.show(DANA, item.id)
     assert [line.removed for line in view.lines].count(True) == 1
+
+
+def separate_group(services: Services, clock: ManualClock) -> tuple[int, list[str]]:
+    """Two orders of the queue in a group that looks like orders placed apart on purpose."""
+    services.sync.run()
+    orders = [item.order_ids[0] for item in services.work.queue(DANA).items][:2]
+    with services.context.db.session(write=True) as session:
+        review = DuplicateReview(
+            signature=",".join(orders),
+            kind=DuplicateKind.INTENTIONAL_MULTIPLE,
+            status=ReviewStatus.PENDING,
+            blocking=False,
+            order_ids=orders,
+            suspects=[],
+            reasons=[],
+            created_at=clock(),
+        )
+        session.add(review)
+        session.flush()
+        return review.id, orders
+
+
+def test_an_admin_chooses_whether_separate_orders_wait_for_a_decision(
+    services: Services, clock: ManualClock
+) -> None:
+    review_id, orders = separate_group(services, clock)
+    # By default they stay in the queue: the group only shows them together.
+    assert set(orders) <= queued(services)
+    assert not services.context.config().hold_intentional_multiple
+    with pytest.raises(ServiceError) as denied:
+        services.overview.update_settings(DANA, {"hold_intentional_multiple": True})
+    assert denied.value.code == "admin_required"
+    # Turned on, the group holds them at once, apart from the queue.
+    services.overview.update_settings(ADMIN, {"hold_intentional_multiple": True})
+    assert not set(orders) & queued(services)
+    assert services.work.queue(DANA).held_duplicates == 2 + len(orders)
+    shown = next(found for found in services.duplicates.reviews() if found.id == review_id)
+    assert shown.blocking
+    assert {order.state for order in shown.orders} == {FulfillmentState.REVIEW}
+    # Turned off, they go back to the queue; the possible duplicates stay held.
+    services.overview.update_settings(ADMIN, {"hold_intentional_multiple": False})
+    assert set(orders) <= queued(services)
+    assert services.work.queue(DANA).held_duplicates == 2
+
+
+def test_separate_orders_held_by_the_setting_are_let_go_by_a_decision(
+    services: Services, clock: ManualClock
+) -> None:
+    review_id, orders = separate_group(services, clock)
+    # Set by another screen (the settings are shared): the next import applies it.
+    services.context.runtime.update({"hold_intentional_multiple": True}, actor="admin", now=clock())
+    clock.advance(60)
+    services.sync.run()
+    assert not set(orders) & queued(services)
+    services.duplicates.decide(DANA, review_id, ReviewDecision.KEEP_SEPARATE)
+    assert set(orders) <= queued(services)
+
+
+def test_which_groups_hold_their_orders(services: Services) -> None:
+    config = services.context.config()
+    held = {kind for kind in DuplicateKind if holds_orders(kind, config)}
+    assert held == {DuplicateKind.ACCIDENTAL_DUPLICATE, DuplicateKind.CONSOLIDATION_CANDIDATE}
+    config = config.model_copy(update={"hold_intentional_multiple": True})
+    held = {kind for kind in DuplicateKind if holds_orders(kind, config)}
+    assert held == {
+        DuplicateKind.ACCIDENTAL_DUPLICATE,
+        DuplicateKind.CONSOLIDATION_CANDIDATE,
+        DuplicateKind.INTENTIONAL_MULTIPLE,
+    }
 
 
 def test_settings_change_at_runtime(services: Services) -> None:

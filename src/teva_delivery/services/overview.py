@@ -19,6 +19,7 @@ from ..domain.identity import Principal
 from ..domain.ports import PrintCredentials
 from ..persistence.models import Job, Order, StatusOption, SyncRun
 from .context import Context
+from .duplicates import apply_hold_setting
 from .presenter import job_view
 from .records import audit
 from .shared_settings import ReplacedSetting, replaced
@@ -272,6 +273,9 @@ class Overview:
         context.runtime.update(changes, actor=actor.id, now=now)
         with context.db.session(write=True) as session:
             audit(session, "settings.updated", actor=actor.id, now=now, fields=sorted(changes))
+            if "hold_intentional_multiple" in changes:
+                # The undecided groups follow the new choice at once, not at the next import.
+                apply_hold_setting(session, context)
         context.events.queue_changed()
         return self.settings()
 

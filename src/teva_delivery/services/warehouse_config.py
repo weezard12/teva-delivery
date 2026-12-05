@@ -129,6 +129,9 @@ class WarehouseConfig(BaseModel):
     auto_print: bool = False
     require_label_print: bool = True
     label_printer_id: str = Field(default="", max_length=128)
+    # Groups that look like orders placed apart on purpose ("כנראה הזמנות נפרדות בכוונה") hold
+    # their orders out of the queue until a person decides, as possible duplicates do.
+    hold_intentional_multiple: bool = False
 
     @field_validator(
         "status_regular",
