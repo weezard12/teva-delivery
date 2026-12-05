@@ -201,7 +201,11 @@ class KonimboQueueCounts(BaseModel):
 class QueueView(BaseModel):
     counts: list[QueueCount]
     awaiting_inventory: int
+    # Packages to check for another reason (payment); not those a duplicate group holds.
     review: int
+    # Packages a duplicate group holds until a person decides: listed with their group
+    # (GET /duplicates), never among the items.
+    held_duplicates: int = 0
     total: int
     konimbo: KonimboQueueCounts | None = None
     items: list[QueueItem]
@@ -260,6 +264,8 @@ class DuplicateOrderView(BaseModel):
     masked_phone: str | None
     masked_email: str | None
     suspect: bool
+    # A trial of normal mode is on and this order is not part of it.
+    locked: bool = False
 
 
 class DuplicateReviewView(BaseModel):

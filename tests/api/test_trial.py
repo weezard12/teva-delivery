@@ -81,7 +81,14 @@ def test_normal_mode_opened_for_one_order_touches_nothing_else(store: Setup) -> 
         assert shown["trial"] == {"orders": [{"id": TRIAL, "fulfillment_id": None, "state": None}]}
         stores.primary.sync.run()
         listed = queue(client)
-        assert sorted(listed) == sorted([TRIAL, *OTHERS])
+        # The orders their duplicate group holds wait with the group, apart from the queue,
+        # and are locked there too.
+        assert sorted(listed) == sorted([TRIAL, AHEAD])
+        assert client.get("/api/v1/queue", headers=PACKER).json()["held_duplicates"] == 3
+        groups = client.get("/api/v1/duplicates", headers=PACKER).json()
+        grouped = sorted(order["id"] for group in groups for order in group["orders"])
+        assert grouped == sorted(set(OTHERS) - {AHEAD})
+        assert all(order["locked"] for group in groups for order in group["orders"])
         # The whole queue is shown; everything but the trial's order is locked, and the trial's
         # order leads the list although the office's order has it last.
         assert [order for order, item in listed.items() if not item["locked"]] == [TRIAL]

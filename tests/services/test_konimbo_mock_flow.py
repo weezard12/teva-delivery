@@ -22,7 +22,7 @@ from teva_delivery.domain.mock_orders import MockOrderOptions
 from teva_delivery.mock_konimbo.app import create_app
 from teva_delivery.mock_konimbo.store import CARGO_USERNAME, FIRST_SHIPMENT, MockStore
 from teva_delivery.persistence.database import Database
-from teva_delivery.persistence.models import AuditEvent, Job, Order, PackingEvent
+from teva_delivery.persistence.models import AuditEvent, Fulfillment, Job, Order, PackingEvent
 from teva_delivery.providers.demo import cargo_comment
 from teva_delivery.providers.factory import build_mock_providers, close_providers
 from teva_delivery.providers.konimbo import KonimboClient
@@ -253,8 +253,9 @@ def test_a_reset_starts_the_mock_over_and_forgets_the_old_packing(
         }
         assert session.scalars(select(AuditEvent).filter_by(action="mock.reset")).one()
     assert live.context.config().status_urgent == "דחוף מאוד"
-    queue = live.work.queue(DANA)
-    assert sum(item.category is Category.URGENT for item in queue.items) >= 2
+    with live.context.db.session() as session:
+        urgent = session.scalars(select(Fulfillment).filter_by(category=Category.URGENT)).all()
+    assert len(urgent) >= 2
     # A new table must be either thrown away by a reset or kept on purpose.
     assert unaccounted_tables() == set()
 
