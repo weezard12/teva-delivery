@@ -54,9 +54,10 @@ def read_upload(upload: UploadFile, limit: int, code: str) -> bytes:
 
 
 @router.put("/recordings/{clip_id}")
-def start_clip(stores: StoresDep, actor: Actor, clip_id: str, body: ClipStart) -> ClipStarted:
-    """Registers a clip (the same ID again answers what is here already)."""
-    return stores.active().recordings.start(actor, clip_id, body)
+def start_clip(services: ServicesDep, actor: Actor, clip_id: str, body: ClipStart) -> ClipStarted:
+    """Registers a clip in the store the screens serve (the same ID again answers what is here
+    already). A screen that still shows the other store is refused (``store_switched``)."""
+    return services.recordings.start(actor, clip_id, body)
 
 
 @router.put("/recordings/{clip_id}/pieces/{seq}")
