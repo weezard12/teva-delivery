@@ -79,9 +79,15 @@ store knows changes the order's state; any other title only adds a line to its h
   - *Transmit*: the status whose change makes Konimbo's Cargo integration send the order to
     Cargo, set on claim, on completion, or never (see [cargo-and-labels.md](cargo-and-labels.md)).
   - *Awaiting pickup* (`ממתין לאיסוף`): once the label is printed. The order is completed when
-    the next import sees this status.
+    the next import sees this status. The office's training video (stage 2, 2026-12-06) ends
+    every batch the same way: the packed orders of "הודפס למחסן" go to this status together.
+  - *Awaiting self pickup* (`status_awaiting_self_pickup`, `ממתין לאיסוף עצמי`): what a packed
+    order with no courier (self pickup) gets instead, so it waits for the customer apart from
+    the boxes waiting for Cargo. Empty: the awaiting pickup status.
   - *Awaiting inventory* (`ממתין למלאי`): when an employee reports missing stock and leaves the
-    order.
+    order, with the missing products in the comment. The training video (stage 2) shows the
+    office doing the same by hand: the order is not packed, it goes to this status with the
+    missing product as the comment, and the rest of the batch goes to awaiting pickup.
   - *Customer service* (`status_customer_service`, `בטיפול - שירות לקוחות`): when a person
     marks an address "contact the customer", with the problem in the comment, as the office
     does (see [addresses.md](addresses.md)). Empty: nothing is written.

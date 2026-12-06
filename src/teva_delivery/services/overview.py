@@ -180,6 +180,7 @@ class Overview:
                 "preparing": config.status_preparing,
                 "transmit": config.status_transmit,
                 "awaiting_pickup": config.status_awaiting_pickup,
+                "awaiting_self_pickup": config.pickup_status(courier=False),
                 "note": config.note_title,
             },
             voice_examples=list(HelpText().examples),
@@ -255,6 +256,8 @@ class Overview:
             config.status_preparing,
             config.status_transmit,
             config.status_awaiting_pickup,
+            config.status_awaiting_self_pickup,
+            config.status_customer_service,
             config.note_title,
         }
         with context.db.session() as session:

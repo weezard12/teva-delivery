@@ -136,7 +136,8 @@ def test_normal_mode_opened_for_one_order_touches_nothing_else(store: Setup) -> 
         run_workers(app, setup, minutes=60)
         # The real Konimbo got the trial order's two statuses, and nothing else was written.
         assert not_reads(setup) == [f"PUT /v1/orders/{TRIAL}"] * 2
-        assert status_in_konimbo(setup, TRIAL) == "ממתין לאיסוף"
+        # A self-pickup order: it waits for the customer, apart from the boxes for Cargo.
+        assert status_in_konimbo(setup, TRIAL) == "ממתין לאיסוף עצמי"
         for other in OTHERS:
             assert status_in_konimbo(setup, other) == "הזמנה חדשה"
         with stores.primary.context.db.session() as session:

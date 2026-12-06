@@ -140,6 +140,9 @@ class Settings(BaseSettings):
     konimbo_status_transmit: str = ""
     transmit_on: Literal["claim", "complete", "off"] = "complete"
     konimbo_status_awaiting_pickup: str = "ממתין לאיסוף"
+    # The status a packed order with no courier (self pickup) gets instead: the office keeps
+    # those apart from the boxes waiting for Cargo. Empty: the awaiting pickup status.
+    konimbo_status_awaiting_self_pickup: str = "ממתין לאיסוף עצמי"
     # Where the office hands an order whose shipping address needs the customer: a person's
     # "contact the customer" mark moves the order there, with what is wrong in the comment, and
     # customer service moves it back once it is fixed (the warehouse's training video, stage 1).

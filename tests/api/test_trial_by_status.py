@@ -129,7 +129,8 @@ def test_an_order_moved_to_the_packing_status_in_konimbo_joins_the_trial(store: 
         run_workers(app, setup, minutes=60)
         # The rest of the work was done here: the one status that was left to write.
         assert not_reads(setup) == [f"PUT /v1/orders/{PICKUP}"]
-        assert status_in_konimbo(setup, PICKUP) == "ממתין לאיסוף"
+        # A self-pickup order: it waits for the customer, apart from the boxes for Cargo.
+        assert status_in_konimbo(setup, PICKUP) == "ממתין לאיסוף עצמי"
         with stores.primary.context.db.session() as session:
             assert {job.order_id for job in session.scalars(select(Job))} == {PICKUP}
         # It left the status, and stays in the trial: what was done to it can still be seen.
