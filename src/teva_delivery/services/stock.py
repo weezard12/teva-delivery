@@ -7,8 +7,10 @@ reads (safe and normal mode share one token). Nothing here writes to the store.
 
 Konimbo lowers a product's stock when a customer places an order, and only then, and lets
 customers order only what is in stock. So the stock is what is left to sell: every open
-order is already taken off it, and packing never changes it. A product is sold out when its
-stock, or a variant's, is at zero or below.
+order is already taken off it, and packing never changes it. The exception is an order paid
+by bank transfer or whose card payment was not reported back: the office takes it off by hand
+when it marks the order paid (docs/konimbo.md, Stock). A product is sold out when its stock, or
+a variant's, is at zero or below.
 """
 
 import logging

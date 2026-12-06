@@ -93,6 +93,8 @@ IMAGE_CANDIDATES_PER_ITEM = 4
 VERIFY_LIMIT = 10
 KONIMBO_STAGE_COUNTS = {category: f"konimbo_{category.value}" for category in STAGE_ORDER}
 VERIFY_PENDING = "pending_verification"
+# Konimbo's history says the order was packed once already (it waited for pickup).
+PACKED_BEFORE = "store_packed_before"
 COUNTS = (
     "seen",
     "created",
@@ -444,6 +446,8 @@ class Sync:
             )
             if restored:
                 self._restore_to_scope(session, fulfillment, category)
+                if fulfillment.state != FulfillmentState.CANCELLED:
+                    self._flag_packed_before(session, fulfillment, row, store_order, config)
             returned = had_left and self._back_from_customer_service(session, fulfillment, row)
             # Back in the queue: its address is checked as it is now (customer service may have
             # fixed it while the order was away).
@@ -619,7 +623,36 @@ class Sync:
             order=row.id,
             state=str(state),
         )
+        self._flag_packed_before(session, fulfillment, row, store_order, config)
         return fulfillment
+
+    def _flag_packed_before(
+        self,
+        session: Session,
+        fulfillment: Fulfillment,
+        row: Order,
+        store_order: StoreOrder,
+        config: WarehouseConfig,
+    ) -> None:
+        """An order that comes into a packing list although Konimbo's history says its box was
+        packed once (it waited for the courier or for the customer) is shown with a warning,
+        so nobody packs and ships it twice without checking with the office. It is not held:
+        the office may send it again on purpose."""
+        if not config.packed_before(store_order):
+            return
+        fulfillment.upstream_warning = PACKED_BEFORE
+        audit(
+            session,
+            "order.packed_before",
+            actor=SYSTEM_ACTOR,
+            now=self.context.now(),
+            fulfillment_id=fulfillment.id,
+            order=row.id,
+        )
+        logger.warning(
+            "An order came into a packing list after Konimbo had it waiting for pickup",
+            extra={"event": {"code": PACKED_BEFORE, "order": row.id}},
+        )
 
     def _follow_status(
         self,
