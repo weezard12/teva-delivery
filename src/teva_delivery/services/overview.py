@@ -60,6 +60,10 @@ class SettingsView(BaseModel):
     shared: bool = False
     # What normal mode had set differently before the two modes shared their settings.
     replaced: list[ReplacedSetting] = []
+    # Whether the website may send orders to Cargo itself (``shipment_source`` "cargo"), and
+    # what the server still needs for it. Not ready: only Konimbo (the office's שידור) can be
+    # chosen.
+    cargo_send: Readiness = Readiness(ready=True, missing=[])
 
 
 def run_view(row: SyncRun) -> SyncRunView:
@@ -273,7 +277,15 @@ class Overview:
             warnings=self.packing_warnings(),
             shared=context.shares_settings,
             replaced=replaced(context.runtime, context.now()) if context.shares_settings else [],
+            cargo_send=self.cargo_send(),
         )
+
+    def cargo_send(self) -> Readiness:
+        """Whether the website may send orders to Cargo itself. Read from the server's settings,
+        not from this mode's providers: safe mode, which never reaches Cargo, shares this choice
+        with normal mode. The demo sends to the demo Cargo."""
+        missing = [] if self.context.demo else self.context.settings.cargo_send_missing
+        return Readiness(ready=not missing, missing=missing)
 
     def packing_warnings(self) -> list[SettingsWarning]:
         """Whether an order being packed gets the status the office expects ("הודפס למחסן"),
@@ -293,6 +305,14 @@ class Overview:
         unknown = set(changes) - set(WarehouseConfig.model_fields)
         if unknown:
             raise ServiceError("settings_invalid")
+        if (
+            changes.get("shipment_source") == "cargo"
+            and context.config().shipment_source != "cargo"
+            and not self.cargo_send().ready
+        ):
+            # Sending through Cargo's API needs a customer code and the sender's address on the
+            # server; until then the office keeps pressing שידור in Konimbo.
+            raise ServiceError("cargo_send_not_ready")
         now = context.now()
         context.runtime.update(changes, actor=actor.id, now=now)
         with context.db.session(write=True) as session:

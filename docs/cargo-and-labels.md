@@ -25,7 +25,17 @@ is this service's job.
 
 ## Where the shipment comes from
 
-`TEVA_SHIPMENT_SOURCE` (or the settings screen) picks one of two ways.
+`TEVA_SHIPMENT_SOURCE`, or the toggle "מי שולח את ההזמנות ל-Cargo" on the settings screen,
+picks one of two ways (Refael, 2026-12-06: a toggle, Konimbo by default): the office presses
+שידור in Konimbo (`konimbo`), or the website sends each order through Cargo's API (`cargo`).
+Konimbo's API has no call for שידור, so the website can only send through Cargo.
+
+The website's way needs more than the token: `TEVA_CARGO_WRITES`, a customer code
+(`TEVA_CARGO_CUSTOMER_CODE_EXPRESS`) and the sender's address (`TEVA_CARGO_FROM_*`). The
+settings answer says what the server still lacks (`cargo_send`: `ready` and `missing`, read
+from the server's settings, so safe mode shows what normal mode will have), and a change to
+`cargo` is refused with `cargo_send_not_ready` until nothing is missing. The demo always may.
+Going back to `konimbo` is always allowed.
 
 ### `konimbo` (the default)
 
@@ -64,7 +74,12 @@ change:
 
 The service creates the shipment itself through `shipments/create`, from the order's
 address, phone and the shipping profile's Cargo customer code, once `TEVA_CARGO_WRITES`
-is on. Each attempt is a row written before the request leaves and sent at most once. An
+is on. The address goes as the office writes it before שידור (training video, stage 1): the
+street, the house number and the city alone, because Cargo reads free text by itself and
+misreads it. They are the address check's reading (the official city name, no post office
+box, zip code or country); an address the check could not read whole goes as Konimbo has it.
+An entrance written in the address, and the customer's notes for the courier, go in the
+shipment's notes with the order numbers. Each attempt is a row written before the request leaves and sent at most once. An
 attempt whose answer never came becomes *uncertain* and blocks any new attempt until a person
 checks Cargo and either links the shipment that was made or confirms that none was
 (*not created*, admin only). Batch creation is offered for the office.
