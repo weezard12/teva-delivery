@@ -12,10 +12,14 @@ A warning holds nothing: the queue and the packing screen show it, and a person 
 * *Contact the customer* (``contact_customer``): the package waits for the customer. It is not
   opened for packing, completed, shipped or labelled until someone marks the address right or
   takes the mark off (``require_address_clear``). A package that is being packed keeps its
-  packer, who pauses it.
+  packer, who pauses it. As the office does (the warehouse's training video, stage 1), the
+  order is handed to customer service in Konimbo: a status write
+  (``status_customer_service``, "בטיפול - שירות לקוחות") with what is wrong in its comment.
+  The order then leaves the warehouse's stages; when customer service moves it back, the
+  import brings it back to the queue, checks its address again and takes the mark off.
 
-Deciding writes nothing to Konimbo or Cargo. The audit records who decided what, never the
-address.
+Approving or taking the mark off writes nothing to Konimbo or Cargo. The audit records who
+decided what, never the address.
 """
 
 import hashlib
@@ -24,12 +28,20 @@ from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy.orm import Session
 
 from ..domain.address_check import FINDINGS, check_address
-from ..domain.enums import AddressDecision, AddressLevel, FulfillmentState, ShippingProfile
+from ..domain.enums import (
+    AddressDecision,
+    AddressLevel,
+    FulfillmentState,
+    JobState,
+    ShippingProfile,
+)
 from ..domain.errors import ServiceError
 from ..domain.identity import Principal
 from ..persistence.models import Fulfillment, Order
+from .completion import PURPOSE_CUSTOMER_SERVICE, jobs_with, store_job
 from .context import Context
 from .records import audit, changed, get_fulfillment
 from .views import AddressFinding, AddressView
@@ -37,7 +49,9 @@ from .views import AddressFinding, AddressView
 logger = logging.getLogger("teva_delivery.addresses")
 
 # Raised when the check's rules change, so every open order is checked again.
-CHECK_VERSION = 1
+# 2: a post office box beside a street and a house number is a notice; a pickup point order
+# is checked for naming a point.
+CHECK_VERSION = 2
 # Packages whose orders may still be packed or shipped: their addresses are kept checked.
 CHECKED_STATES = (
     FulfillmentState.READY,
@@ -104,6 +118,7 @@ def check_order(context: Context, order: Order, profile: str, now: datetime) -> 
         order.phone,
         index,
         home_delivery=profile == ShippingProfile.EXPRESS,
+        pickup_point=profile == ShippingProfile.BOX,
     )
     before = (order.address_level, current.get("codes"), order.address_decision)
     order.address_level = result.level
@@ -159,6 +174,8 @@ def address_view(order: Order) -> AddressView:
         decided_at=datetime.fromisoformat(decided_at) if decided_at else None,
         note=review.get("note") if decision is not None else None,
         changed_since_decision=decision is not None and review.get("key") != key,
+        handed_to=review.get("handed_to") if decision == AddressDecision.CONTACT_CUSTOMER else None,
+        returned_from=review.get("returned_from") if decision is None else None,
         approval_outdated=bool(review.get("approval_outdated")) and decision is None,
         attention=decision == AddressDecision.CONTACT_CUSTOMER
         or (level == AddressLevel.PROBLEM and decision is None),
@@ -233,6 +250,8 @@ class Addresses:
             # The check the person saw: the current one.
             check_order(context, order, fulfillment.shipping_profile, now)
             key = (order.address_check or {}).get("key")
+            before = order.address_decision
+            handed_to = (order.address_review or {}).get("handed_to")
             if decision == "clear":
                 order.address_decision = None
                 order.address_review = None
@@ -245,6 +264,16 @@ class Addresses:
                     "key": key,
                     "note": text,
                 }
+            if decision == "contact_customer":
+                if before != AddressDecision.CONTACT_CUSTOMER:
+                    handed_to = self._hand_to_customer_service(
+                        session, fulfillment, order, text, actor=actor.id
+                    )
+                # Marked again (a new note): it was handed over once, and stays so.
+                if handed_to is not None:
+                    order.address_review = {**(order.address_review or {}), "handed_to": handed_to}
+            else:
+                self._cancel_handover(session, fulfillment, order)
             audit(
                 session,
                 "order.address_decided",
@@ -256,3 +285,56 @@ class Addresses:
                 level=order.address_level,
             )
             changed(session, context.events, fulfillment, now)
+
+    # Handing the order to customer service.
+
+    def _hand_to_customer_service(
+        self,
+        session: Session,
+        fulfillment: Fulfillment,
+        order: Order,
+        note: str | None,
+        *,
+        actor: str,
+    ) -> str | None:
+        """Move the order to customer service in Konimbo, with what is wrong in the comment, as
+        the office does by hand. Returns the status written, or ``None`` when nothing is:
+        no status set, the order is no longer the warehouse's, or a trial of normal mode locks
+        it (the office then hands it over itself)."""
+        context = self.context
+        title = context.config().status_customer_service
+        if not title or not order.in_scope or not context.in_trial([order.id]):
+            return None
+        codes = (order.address_check or {}).get("codes") or []
+        found = " ".join(FINDINGS[code][1] for code in codes if code in FINDINGS)
+        parts = ["המחסן מעביר לשירות לקוחות: צריך ליצור קשר עם הלקוח לגבי כתובת המשלוח."]
+        if note:
+            parts.append(f"הערת המחסן: {note}")
+        if found:
+            parts.append(f"מה נמצא בכתובת: {found}")
+        earlier = [
+            job
+            for job in jobs_with(session, fulfillment.id, PURPOSE_CUSTOMER_SERVICE)
+            if job.order_id == order.id
+        ]
+        store_job(
+            session,
+            context,
+            fulfillment,
+            order.id,
+            purpose=PURPOSE_CUSTOMER_SERVICE,
+            title=title,
+            comment=" ".join(parts),
+            key=f"customer_service:{fulfillment.id}:{order.id}:{len(earlier) + 1}",
+            actor=actor,
+        )
+        return title
+
+    def _cancel_handover(self, session: Session, fulfillment: Fulfillment, order: Order) -> None:
+        """The mark was taken off before its write left: the write is not sent."""
+        now = self.context.now()
+        for job in jobs_with(session, fulfillment.id, PURPOSE_CUSTOMER_SERVICE):
+            if job.order_id == order.id and job.state == JobState.PENDING:
+                job.state = JobState.CANCELLED
+                job.updated_at = now
+                job.finished_at = now

@@ -19,14 +19,16 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import httpx
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..domain.duplicates import OrderFacts, address_key, email_key, find_groups, phone_key
 from ..domain.enums import (
     ACTIVE_JOB_STATES,
     STAGE_ORDER,
+    AddressDecision,
     Category,
+    DuplicateKind,
     EventKind,
     FulfillmentState,
     JobKind,
@@ -56,7 +58,7 @@ from ..persistence.models import (
 )
 from ..providers.product_images import download
 from .addresses import CHECKED_STATES, check_order
-from .completion import OWN_MARKER, PURPOSE_INVENTORY, jobs_with
+from .completion import OWN_MARKER, PURPOSE_CUSTOMER_SERVICE, PURPOSE_INVENTORY, jobs_with
 from .context import Context
 from .duplicates import apply_hold_setting, dismiss_settled, hold, holds_orders
 from .readings import Asked, Reading
@@ -437,8 +439,16 @@ class Sync:
                 row.origin_status = status
             if had_left and fulfillment.upstream_warning == "order_left_scope":
                 fulfillment.upstream_warning = None
-            if had_left and not failed_payment and fulfillment.state == FulfillmentState.CANCELLED:
+            restored = (
+                had_left and not failed_payment and fulfillment.state == FulfillmentState.CANCELLED
+            )
+            if restored:
                 self._restore_to_scope(session, fulfillment, category)
+            returned = had_left and self._back_from_customer_service(session, fulfillment, row)
+            # Back in the queue: its address is checked as it is now (customer service may have
+            # fixed it while the order was away).
+            if (restored or returned) and fulfillment.state in CHECKED_STATES:
+                check_order(self.context, row, fulfillment.shipping_profile, now)
         if fulfillment.state not in OPEN:
             return "updated"
         self._follow_status(session, fulfillment, row, category, failed_payment, config)
@@ -453,6 +463,42 @@ class Sync:
             log_event(session, fulfillment, EventKind.UPSTREAM_CHANGED, actor=SYSTEM_ACTOR, now=now)
         changed(session, self.context.events, fulfillment, now)
         return "updated"
+
+    def _back_from_customer_service(
+        self, session: Session, fulfillment: Fulfillment, order: Order
+    ) -> bool:
+        """An order "contact the customer" handed to customer service is back in a stage:
+        customer service is done with it, so the mark comes off and its address is checked
+        again. Only after the handover reached Konimbo (not a test kept in safe mode)."""
+        review = order.address_review or {}
+        if order.address_decision != AddressDecision.CONTACT_CUSTOMER or not review.get(
+            "handed_to"
+        ):
+            return False
+        sent = [
+            job
+            for job in jobs_with(session, fulfillment.id, PURPOSE_CUSTOMER_SERVICE)
+            if job.order_id == order.id and job.state == JobState.SUCCEEDED and not job.dry_run
+        ]
+        if not sent:
+            return False
+        now = self.context.now()
+        order.address_decision = None
+        order.address_review = {
+            **review,
+            "decision": None,
+            "returned_from": review["handed_to"],
+            "returned_at": now.isoformat(),
+        }
+        audit(
+            session,
+            "order.address_returned",
+            actor=SYSTEM_ACTOR,
+            now=now,
+            fulfillment_id=fulfillment.id,
+            order=order.id,
+        )
+        return True
 
     @staticmethod
     def _has_progress(fulfillment: Fulfillment) -> bool:
@@ -887,7 +933,19 @@ class Sync:
         dismiss_settled(session, self.context)
         now = self.context.now()
         since = now - DUPLICATE_LOOKBACK
-        orders = session.scalars(select(Order).where(Order.store_created_at >= since)).all()
+        # The recent orders, and every order still open however old: an order waiting for
+        # stock for weeks is still the customer's open order, and the office would put a new
+        # one in the same box.
+        orders = session.scalars(
+            select(Order)
+            .outerjoin(Fulfillment, Fulfillment.id == Order.fulfillment_id)
+            .where(
+                or_(
+                    Order.store_created_at >= since,
+                    and_(Order.in_scope.is_(True), Fulfillment.state.in_(list(OPEN))),
+                )
+            )
+        ).all()
         facts = []
         for order in orders:
             fulfillment = order.fulfillment
@@ -896,9 +954,10 @@ class Sync:
                 OrderFacts(
                     order_id=order.id,
                     created_at=order.store_created_at,
-                    phone=order.phone,
-                    email=order.email,
-                    address=order.address,
+                    # Compared as written in any form: "052-1234567" is "0521234567".
+                    phone=order.phone_key,
+                    email=order.email_key,
+                    address=order.address_key,
                     items=tuple(
                         (part.rsplit("x", 1)[0], int(part.rsplit("x", 1)[1]))
                         for part in order.items_signature.split(";")
@@ -918,6 +977,20 @@ class Sync:
                 select(DuplicateReview).where(DuplicateReview.signature == group.signature)
             ).one_or_none()
             if review is not None:
+                if (
+                    review.status == ReviewStatus.PENDING
+                    and review.kind == DuplicateKind.INTENTIONAL_MULTIPLE
+                    and group.kind == DuplicateKind.CONSOLIDATION_CANDIDATE
+                ):
+                    # Made before a customer's open orders were all put in front of a person:
+                    # it waits for the decision now like any other.
+                    review.kind = group.kind
+                    review.reasons = list(group.reasons)
+                    review.blocking = True
+                    for order_id in review.order_ids:
+                        held_order = by_id.get(order_id)
+                        if held_order is not None and held_order.fulfillment is not None:
+                            hold(session, self.context, held_order.fulfillment, now)
                 continue
             blocking = holds_orders(group.kind, config)
             session.add(

@@ -49,8 +49,9 @@ def test_the_import_sorts_orders_into_categories(ready: Services) -> None:
 
 
 def test_an_order_goes_from_packing_to_pickup(ready: Services, clock: ManualClock) -> None:
+    # Urgent orders come first, as the office works them first thing in the morning.
     view = ready.work.next(DANA).fulfillment
-    assert view is not None and view.category is Category.CONSOLIDATION
+    assert view is not None and view.category is Category.URGENT
     order_id = view.orders[0].id
     pack_everything(ready, DANA, view)
     done = act(ready, DANA, view.id, Action.COMPLETE_ORDER)
@@ -189,6 +190,7 @@ def test_missing_stock_moves_the_order_out_and_back(ready: Services, clock: Manu
     view = ready.work.next(DANA).fulfillment
     assert view is not None
     order_id = view.orders[0].id
+    stage = store(ready).get_order(order_id).status_title
     line = view.lines[0]
     act(ready, DANA, view.id, Action.REPORT_MISSING_INVENTORY, line_id=line.id, reason="נגמר במלאי")
     ready.work.next(DANA)
@@ -203,7 +205,7 @@ def test_missing_stock_moves_the_order_out_and_back(ready: Services, clock: Manu
     settle(ready, clock, rounds=2)
     back = ready.work.show(DANA, view.id)
     assert back.state is FulfillmentState.READY
-    assert store(ready).get_order(order_id).status_title == "איחוד הזמנות"
+    assert store(ready).get_order(order_id).status_title == stage
 
 
 def test_next_waits_until_the_order_is_packed_and_completed(ready: Services) -> None:

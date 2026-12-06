@@ -41,6 +41,7 @@ DEFAULT_STATUSES = (
     "נשלח ל-Cargo",
     "ממתין לאיסוף",
     "נשלח",
+    "בטיפול - שירות לקוחות",
     "בוטל",
 )
 # The statuses whose change makes the (simulated) Cargo integration send the order.
@@ -76,6 +77,9 @@ DELIVERY_NOTES = ("להשאיר ליד הדלת", "להתקשר לפני ההג�
 FIRST_NAMES = ("אורי", "בתיה", "גיל", "דנה", "הילה", "ורד", "זהבה", "חיים", "טליה", "יונתן")
 LAST_NAMES = ("אברהם", "ברק", "גולן", "דהן", "הררי", "וייס", "זילבר", "חזן", "טל", "ירון")
 STREETS = ("הרצל", "ויצמן", "הגפן", "הנרקיס", "ז'בוטינסקי", "הדקל", "השלום", "רוטשילד")
+# A pickup point order's address names the point and ends with its number at Cargo, as the
+# office's orders do: "Di you coffe, מבצע נחשון 1, מבשרת ציון 10751".
+PICKUP_POINTS = ("קיוסק השכונה", "סופר הדקל", "מכולת הכיכר", "פיצוציית העיר")
 CITIES = ("פתח תקווה", "ראשון לציון", "חולון", "רעננה", "מודיעין", "באר שבע", "טבריה")
 # (status, shipping, weight): what a new order looks like, by stage. Pickup points, home
 # courier and self pickup share the new order status, told apart by the shipping method.
@@ -218,11 +222,15 @@ class MockStore:
                     notes.append(rng.choice(DELIVERY_NOTES))
                 if status == statuses.consolidation:
                     notes.append("לצרף את ההזמנה הקודמת של הלקוח")
+                customer = _customer(index, rng)
+                if shipping == BOX:
+                    point = PICKUP_POINTS[index % len(PICKUP_POINTS)]
+                    customer = (*customer[:3], f"{point}, {customer[3]} {10500 + index}")
                 order = self._place(
                     state,
                     now - timedelta(minutes=rng.randint(10, 90)),
                     status,
-                    _customer(index, rng),
+                    customer,
                     ". ".join(notes),
                     shipping,
                     items,

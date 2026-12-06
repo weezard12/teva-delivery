@@ -5,9 +5,13 @@ until then. Each one is a setting, so the answer needs no code change.
 
 ## Which status sends the order to Cargo
 
-Answered on 2026-12-01: in Konimbo a person presses שידור on each order, and the business chose
-that the service sends orders to Cargo itself (the `cargo` source, see
-[cargo-and-labels.md](cargo-and-labels.md)). What follows applies only to the `konimbo` source.
+Answered on 2026-12-01: in Konimbo a person presses שידור on each order. The office's training
+video (stage 1, 2026-12-06) shows the same: no status sends an order, the office presses שידור
+on each order before printing, after rewriting the address in the form Cargo reads. With the
+`konimbo` source leave `konimbo_status_transmit` empty; the service then reads the number that
+שידור wrote. Whether the office keeps pressing שידור or the service creates the shipments
+itself (the `cargo` source, which needs the customer codes) is the business's choice, asked on
+2026-12-06. What follows is for a store whose integration sends on a status change.
 
 Konimbo's Cargo integration sends an order when its status changes, but which status triggers
 it is set in Konimbo. The service needs its exact name (`konimbo_status_transmit`) and when to
@@ -22,15 +26,20 @@ set it (`transmit_on`):
 
 ## Where Konimbo shows the Cargo shipment number
 
-The service reads the number from the order's history comments and tracking fields, with
-`shipment_number_pattern`. Konimbo's API documents no tracking field, so this needs one real
-order sent to Cargo, read with the API, to see where the number appears and adjust the pattern.
-Until then a person links the number from Cargo by hand.
+Seen in the training video (2026-12-06): after שידור the order's last history line shows
+`CARGO SHIPMENT ID :<8 digits>`, and the order list's shipping column says "מעקב משלוח". The
+default `shipment_number_pattern` reads that line in either order of its parts (the screen is
+right to left), and settings saved with the old default take the new one. Still to confirm on
+one real order read with the API: the line's exact text, and whether the API also returns a
+tracking field. Until a number is found a person links it from Cargo by hand.
 
 ## Pickup points
 
 Cargo's BOX service (pickup points) needs the pickup point the customer chose, and Konimbo's
-order API does not say which one it is. With the default `konimbo` source Konimbo's
+order API has no field for it. The training video (2026-12-06) shows where Konimbo keeps it: in
+the address, "<point name>, <street> <number>, <city> <point number>" (numbers such as 10548 and
+10751). The address check flags a pickup point order whose address names no point
+(`pickup_point_missing`), which the office hands to customer service. With the default `konimbo` source Konimbo's
 integration sends it. With the `cargo` source the service never asks Cargo for a pickup point
 shipment (`pickup_point_unknown`): the office sends those orders from Konimbo (שידור), and the
 service reads the number back from the order or a person links it. To end that, one real

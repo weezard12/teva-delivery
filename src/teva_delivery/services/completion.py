@@ -50,6 +50,7 @@ PURPOSE_RESTORE = "restore"
 PURPOSE_NOTE = "note"
 PURPOSE_UNDO = "undo"
 PURPOSE_FIND = "find_shipment"
+PURPOSE_CUSTOMER_SERVICE = "customer_service"
 # Every comment this service writes to Konimbo carries a marker that starts with this.
 OWN_MARKER = "[מחסן #"
 # The longest comment the service sends. Konimbo documents no limit for a status comment, so
@@ -139,6 +140,10 @@ def store_effect(purpose: str | None, order_id: str, title: str) -> StoreEffect:
         PURPOSE_INVENTORY: f'{order} תעבור בקונימבו לסטטוס "{title}", עם רשימת החסרים.',
         PURPOSE_RESTORE: f'{order} תחזור בקונימבו לסטטוס "{title}".',
         PURPOSE_NOTE: f"תיכתב הערה בהיסטוריה של {order} בקונימבו.",
+        PURPOSE_CUSTOMER_SERVICE: (
+            f'{order} תעבור בקונימבו לסטטוס "{title}", עם הבעיה בכתובת, כדי ששירות הלקוחות '
+            "ייצור קשר עם הלקוח."
+        ),
         PURPOSE_UNDO: (
             f'אם ההזמנה לא השתנתה, {order} תחזור בקונימבו לסטטוס "{title}" '
             "ותתווסף רשומת ביטול להיסטוריה."

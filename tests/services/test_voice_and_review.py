@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from teva_delivery.core.clock import ManualClock
 from teva_delivery.domain.enums import (
+    Category,
     DuplicateKind,
     FulfillmentState,
     ReviewDecision,
@@ -26,7 +27,9 @@ from ..support import ADMIN, DANA, NO_CREDENTIALS, settle
 def opened(services: Services) -> tuple[Services, FulfillmentView]:
     """The consolidation order: סרום שפע, סרום ויטמין C כתום and two שמן ארגן."""
     services.sync.run()
+    services.work.choose(DANA, category=Category.CONSOLIDATION, batch=None)
     view = services.work.next(DANA).fulfillment
+    services.work.choose(DANA, category=None, batch=None)
     assert view is not None
     return services, view
 

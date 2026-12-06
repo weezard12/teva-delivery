@@ -16,7 +16,8 @@ the order of the parts, with or without commas, a floor, an apartment, a zip cod
 | --- | --- | --- |
 | `address_missing` | problem | the address is empty |
 | `address_placeholder` | problem | placeholder words only: "null", "none", "test", "אין", "לא ידוע", "שם הרחוב 3, שם העיר", marks or numbers |
-| `address_po_box` | problem | a post office box ("ת.ד.", "תא דואר"); a courier does not deliver to one |
+| `address_po_box` | problem | only a post office box ("ת.ד.", "תא דואר"); a courier does not deliver to one |
+| `address_po_box_extra` | notice | a post office box beside a street and a house number: the courier goes to the street, so the office deletes the box when it sends the order |
 | `city_missing` | problem | no city can be found |
 | `city_unknown` | problem | the city is on none of the lists, even with a typo or two |
 | `street_missing` | problem | no street, in a locality that has streets |
@@ -25,6 +26,7 @@ the order of the parts, with or without commas, a floor, an apartment, a zip cod
 | `address_in_english` | notice | written in English: the city is checked, the street cannot be |
 | `phone_missing` | notice | no phone; the courier needs one |
 | `phone_invalid` | notice | no Israeli number among the ones given (05X, 07X, landlines, +972) |
+| `pickup_point_missing` | notice | a pickup point (BOX) order whose address names no point (no point number of four to six digits): the customer may have written a home address |
 
 A kibbutz, moshav or village (a locality of a regional council), or a locality the street list
 names no streets in, needs no street or house number: the locality's name, often with the
@@ -34,8 +36,11 @@ quotes, hyphens, final letters and double letters (קרית / קריית) ignore
 typos allowed in long names. Street names are matched the same way, with and without "רחוב",
 "שדרות", "דרך" and the like.
 
-Pickup point (BOX) and self-pickup orders have no home address and are not checked
-(`skipped`).
+Self-pickup orders have no address to check (`skipped`). A pickup point (BOX) order is only
+checked for naming its point: Konimbo writes the point the customer chose as the address,
+"<point name>, <street> <number>, <city> <point number>" ("Di you coffe, מבצע נחשון 1, מבשרת
+ציון 10751" in the office's training video, stage 1). An address with no point number is
+`pickup_point_missing`; one that has it is `skipped`.
 
 ## The official lists
 
@@ -98,8 +103,33 @@ The packing screen shows it on the order. Anyone signed in can decide, per order
   meanwhile, the screen says so, and the mark stays until someone looks.
 - `clear`: takes the mark off.
 
-A decision writes nothing to Konimbo or Cargo. The audit (`order.address_decided`) records who
-decided what, for which order, and the level of the check, never the address or the note.
+### Handing the order to customer service
+
+In the office an order whose address needs the customer goes to customer service in Konimbo:
+the status "בטיפול - שירות לקוחות" with a comment naming the problem, and customer service
+moves it back to its list once the customer answered (training video, stage 1). The mark does
+the same. The first `contact_customer` on an order writes a status job (purpose
+`customer_service`) to the status `status_customer_service` (setting
+`TEVA_KONIMBO_STATUS_CUSTOMER_SERVICE`, default "בטיפול - שירות לקוחות"), with a comment that
+says the warehouse needs the customer contacted about the address, the person's note and the
+findings. In normal mode the person confirms the write first, as for any store write. The
+status is shown on the screen (`handed_to`).
+
+- In Konimbo the order is then in no stage, so the import takes it out of the queue as it
+  does any order that left.
+- When customer service moves it back to a stage, the import brings it back, takes the mark
+  off, checks its address again (`returned_from` on the screen, audit
+  `order.address_returned`) and the package is in the queue again, or flagged again if the
+  address is still wrong.
+- Marking it right or taking the mark off before the job ran cancels the job.
+- Nothing is written when the status is empty, when the order is not the warehouse's any more,
+  or, during a trial of normal mode, for an order outside the trial (the office hands those
+  over itself). In safe mode the job is kept as a test, and the mark stays until a person takes
+  it off.
+
+`approved` and `clear` write nothing to Konimbo or Cargo. The audit (`order.address_decided`)
+records who decided what, for which order, and the level of the check, never the address or
+the note.
 
 ## Privacy
 

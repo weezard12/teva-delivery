@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from teva_delivery.core.clock import ManualClock
-from teva_delivery.domain.enums import Action, FulfillmentState, NoteKind, NoteSource
+from teva_delivery.domain.enums import Action, Category, FulfillmentState, NoteKind, NoteSource
 from teva_delivery.domain.ports import ProposedAction, Transcript
 from teva_delivery.persistence.models import Note, Utterance
 from teva_delivery.services.container import Services
@@ -20,7 +20,9 @@ counter = iter(range(100_000, 199_999))
 def opened(services: Services) -> tuple[Services, FulfillmentView]:
     """The consolidation order: סרום שפע, סרום ויטמין C כתום and two שמן ארגן."""
     services.sync.run()
+    services.work.choose(DANA, category=Category.CONSOLIDATION, batch=None)
     view = services.work.next(DANA).fulfillment
+    services.work.choose(DANA, category=None, batch=None)
     assert view is not None
     return services, view
 

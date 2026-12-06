@@ -140,6 +140,11 @@ class Settings(BaseSettings):
     konimbo_status_transmit: str = ""
     transmit_on: Literal["claim", "complete", "off"] = "complete"
     konimbo_status_awaiting_pickup: str = "ממתין לאיסוף"
+    # Where the office hands an order whose shipping address needs the customer: a person's
+    # "contact the customer" mark moves the order there, with what is wrong in the comment, and
+    # customer service moves it back once it is fixed (the warehouse's training video, stage 1).
+    # Empty: the mark only holds the package here.
+    konimbo_status_customer_service: str = "בטיפול - שירות לקוחות"
     # A status title that is NOT one of the store's order states, so appending it only adds a
     # line to the order history. Warehouse notes are written as its comment.
     konimbo_note_title: str = "הערת מחסן"
@@ -190,8 +195,10 @@ class Settings(BaseSettings):
     # changes, and the service reads the shipment number back from the order. cargo: the
     # service creates the shipment through Cargo's API itself.
     shipment_source: Literal["konimbo", "cargo"] = "konimbo"
+    # Read in Konimbo's history: see DEFAULT_SHIPMENT_PATTERN in services/warehouse_config.py.
     shipment_number_pattern: str = (
-        r"(?i)(?:cargo|קארגו|קרגו|משלוח|shipment|tracking|מעקב)\D{0,30}?(\d{6,12})"
+        r"(?i)(?:(?:cargo|קארגו|קרגו|משלוח|shipment|tracking|מעקב)\D{0,30}?"
+        r"|(?<!\d)(?=\d{6,12}\s*[:\-]?\s*cargo\s+shipment))(\d{6,12})"
     )
     shipping_rules: tuple[ShippingRule, ...] = DEFAULT_SHIPPING_RULES
 

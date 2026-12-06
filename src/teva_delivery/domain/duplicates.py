@@ -6,9 +6,13 @@ shipping address within a time window; each group is then classified:
 - ``accidental_duplicate``: the same items and total, placed minutes apart, both payable.
 - ``failed_payment_attempt``: one attempt's payment failed and another went through.
 - ``already_fulfilled``: one of them was already packed; the open one is shown for context.
-- ``consolidation_candidate``: different open orders to one address within a few days,
-  which could travel in one box.
-- ``intentional_multiple``: the same customer, days apart, different items.
+- ``consolidation_candidate``: different open orders of one customer (the same phone or
+  email), however far apart, or to one address within a few days, which could travel in one
+  box. The office looks for exactly these before it sends anything to Cargo (the warehouse's
+  training video, stage 1): another paid order of the customer that is still open goes in the
+  same box, so the business does not pay for two shipments.
+- ``intentional_multiple``: orders that share only an address, days apart, with different
+  items.
 
 A shared phone alone never makes orders duplicates; it only puts them in front of a person.
 """
@@ -101,6 +105,7 @@ def _components(orders: Sequence[OrderFacts]) -> list[list[int]]:
         return index
 
     owners: dict[tuple[str, str], int] = {}
+    open_owners: dict[tuple[str, str], int] = {}
     for index, order in enumerate(orders):
         for key in _keys(order):
             # Orders arrive oldest first, so each one links to the latest order with its key.
@@ -108,7 +113,14 @@ def _components(orders: Sequence[OrderFacts]) -> list[list[int]]:
                 other = owners[key]
                 if abs(orders[other].created_at - order.created_at) <= GROUP_WINDOW:
                     parent[find(index)] = find(other)
+            # Two orders still open are linked however far apart they were placed: the office
+            # searches the customer's last months, and an order waiting for stock is as much
+            # the customer's open order as one placed today.
+            if not order.finished and key in open_owners:
+                parent[find(index)] = find(open_owners[key])
             owners[key] = index
+            if not order.finished:
+                open_owners[key] = index
     groups: dict[int, list[int]] = {}
     for index in range(len(orders)):
         groups.setdefault(find(index), []).append(index)
@@ -128,6 +140,21 @@ def _shared(orders: Sequence[OrderFacts]) -> tuple[str, ...]:
     if not reasons:
         reasons.append("פרטי לקוח חופפים")
     return tuple(reasons)
+
+
+def _same_customer(orders: Sequence[OrderFacts]) -> bool:
+    """Whether two of the orders were placed by one customer: the same phone or email."""
+    seen: set[tuple[str, str]] = set()
+    for order in orders:
+        keys = {
+            (name, value)
+            for name, value in (("phone", order.phone), ("email", order.email))
+            if value
+        }
+        if keys & seen:
+            return True
+        seen |= keys
+    return False
 
 
 def classify_group(orders: Sequence[OrderFacts]) -> DuplicateGroup | None:
@@ -191,6 +218,9 @@ def classify_group(orders: Sequence[OrderFacts]) -> DuplicateGroup | None:
             return DuplicateGroup(DuplicateKind.ALREADY_FULFILLED, ids, tuple(reasons))
 
     if len(payable) >= 2:
+        if _same_customer(payable):
+            reasons.append("ללקוח יש עוד הזמנה פתוחה")
+            return DuplicateGroup(DuplicateKind.CONSOLIDATION_CANDIDATE, ids, tuple(reasons))
         span = max(order.created_at for order in payable) - min(
             order.created_at for order in payable
         )

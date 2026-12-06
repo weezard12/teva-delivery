@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select
 
 from teva_delivery.core.clock import ManualClock
-from teva_delivery.domain.enums import Action, EventKind, FulfillmentState
+from teva_delivery.domain.enums import Action, Category, EventKind, FulfillmentState
 from teva_delivery.domain.errors import ServiceError
 from teva_delivery.persistence.models import Order, PackingEvent
 from teva_delivery.providers.demo import DemoStore
@@ -16,7 +16,7 @@ from teva_delivery.services.views import FulfillmentView
 from ..live import LiveStores
 from ..support import DANA, YOSSI, act, pack_everything, settle
 
-# The demo's first order: three products and one packing note.
+# The demo's consolidation order: three products and one packing note.
 FIRST_ORDER = "20008"
 
 
@@ -32,10 +32,18 @@ def demo_store(services: Services) -> DemoStore:
     return found
 
 
-def alone(services: Services) -> FulfillmentView:
-    """Open the queue's first order as a batch of one: "next" has nothing after it."""
+def consolidation_order(services: Services) -> FulfillmentView:
+    """Open the consolidation order, then go back to working through every stage."""
+    services.work.choose(DANA, category=Category.CONSOLIDATION, batch=None)
     view = services.work.next(DANA).fulfillment
+    services.work.choose(DANA, category=None, batch=None)
     assert view is not None and view.orders[0].id == FIRST_ORDER
+    return view
+
+
+def alone(services: Services) -> FulfillmentView:
+    """Open the consolidation order as a batch of one: "next" has nothing after it."""
+    view = consolidation_order(services)
     services.work.choose(DANA, category=None, batch=[view.id])
     return view
 
@@ -148,8 +156,7 @@ def test_undo_passes_over_a_missing_report_already_taken_back(ready: Services) -
 
 
 def test_undo_passes_over_a_product_removed_in_konimbo(ready: Services) -> None:
-    view = ready.work.next(DANA).fulfillment
-    assert view is not None
+    view = consolidation_order(ready)
     first, removed = view.lines[0], view.lines[1]
     act(ready, DANA, view.id, Action.CONFIRM_PRODUCT, line_id=first.id)
     act(ready, DANA, view.id, Action.CONFIRM_PRODUCT, line_id=removed.id)
@@ -261,8 +268,7 @@ def lower_quantity(services: Services, order_id: str, title: str) -> None:
 
 
 def test_a_paused_order_changed_in_konimbo_warns_whoever_resumes_it(ready: Services) -> None:
-    view = ready.work.next(DANA).fulfillment
-    assert view is not None
+    view = consolidation_order(ready)
     line = next(line for line in view.lines if line.required > 1)
     act(ready, DANA, view.id, Action.CONFIRM_PRODUCT, line_id=line.id, everything=True)
     ready.work.release(DANA, view.id)

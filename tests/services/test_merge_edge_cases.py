@@ -1,9 +1,11 @@
 """Edge cases of duplicate groups: orders already packed together, mixed shipping methods,
 and packages that cannot be merged."""
 
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
 from teva_delivery.core.clock import ManualClock
 from teva_delivery.domain.enums import (
@@ -160,3 +162,75 @@ def demo_store(services: Services) -> DemoStore:
 
 def package_of_queue(services: Services, order_id: str) -> int:
     return next(item.id for item in services.work.queue(DANA).items if order_id in item.order_ids)
+
+
+# The office's rule (training video, stage 1): another open order of the same customer goes
+# in the same box, so it waits for a person before either is packed.
+
+
+def reviews_of(services: Services, signature: str) -> list[DuplicateReview]:
+    with services.context.db.session() as session:
+        found = list(
+            session.scalars(select(DuplicateReview).where(DuplicateReview.signature == signature))
+        )
+        for review in found:
+            session.expunge(review)
+        return found
+
+
+def queued(services: Services) -> set[str]:
+    return {order for item in services.work.queue(DANA).items for order in item.order_ids}
+
+
+def test_a_customers_open_orders_weeks_apart_wait_for_consolidation(
+    services: Services, clock: ManualClock
+) -> None:
+    store = demo_store(services)
+    # The customer of 20002 ordered again (written another way), weeks before, to another
+    # address; that order still waits for stock.
+    store.edit(
+        HOME_ORDER,
+        phone="0527654321",
+        email="other@example.com",
+        created_at=(clock() - timedelta(days=40)).isoformat(timespec="seconds"),
+        status_option_title="ממתין למלאי",
+    )
+    services.sync.run()
+    [review] = reviews_of(services, f"20002,{HOME_ORDER}")
+    assert review.kind == DuplicateKind.CONSOLIDATION_CANDIDATE and review.blocking
+    assert "ללקוח יש עוד הזמנה פתוחה" in review.reasons
+    # The new order waits for the decision; the old one still waits for its stock.
+    assert "20002" not in queued(services)
+    waiting = next(item for item in services.work.queue(DANA).items if HOME_ORDER in item.order_ids)
+    assert waiting.category is Category.AWAITING_INVENTORY
+
+
+def test_a_pending_group_of_a_customers_orders_is_held_now(
+    services: Services, clock: ManualClock
+) -> None:
+    store = demo_store(services)
+    store.edit(
+        HOME_ORDER,
+        phone="052-7654321",
+        email=None,
+        created_at=(clock() - timedelta(days=9)).isoformat(timespec="seconds"),
+    )
+    # Made by an earlier version, which let such orders be packed apart.
+    signature = f"20002,{HOME_ORDER}"
+    with services.context.db.session(write=True) as session:
+        session.add(
+            DuplicateReview(
+                signature=signature,
+                kind=DuplicateKind.INTENTIONAL_MULTIPLE,
+                status=ReviewStatus.PENDING,
+                blocking=False,
+                order_ids=["20002", HOME_ORDER],
+                suspects=[],
+                reasons=["הזמנות שונות בימים שונים"],
+                created_at=clock(),
+            )
+        )
+    services.sync.run()
+    [review] = reviews_of(services, signature)
+    assert review.kind == DuplicateKind.CONSOLIDATION_CANDIDATE and review.blocking
+    assert not {"20002", HOME_ORDER} & queued(services)
