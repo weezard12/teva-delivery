@@ -31,6 +31,11 @@ fact, Cargo is the courier, and labels print through `teva-printer`. The screen 
   the service creates the shipment itself when packing ends, which also needs Cargo's customer
   code and the sender's address. Then the order is marked as waiting for pickup. A finished
   order is never shipped or printed again without an explicit reprint.
+- **Packing clips and photos (optional).** Each order can be filmed while it is packed, one
+  clip per order, kept in S3 storage on the server; before finishing, the packer can photograph
+  the open box, and the photo can be emailed to the customer. Admins find an order's clips and
+  photo beside its products on "תיעוד אריזה". Each part has its own switch, all off at first
+  ([docs/recordings.md](docs/recordings.md)).
 - **Safety.** Every external write is an outbox job, recorded with its cause and retried with
   a read-back first, so nothing is written twice. Duplicate orders are grouped and shown to a
   person; nothing is merged automatically. Live mode writes nothing to Konimbo or Cargo until
@@ -66,6 +71,7 @@ warehouse settings. "The three modes" in
 - [docs/konimbo.md](docs/konimbo.md): the Konimbo API calls used, statuses and the import.
 - [docs/cargo-and-labels.md](docs/cargo-and-labels.md): shipments, the shipment number, labels.
 - [docs/voice.md](docs/voice.md): speech recognition, the Hebrew parser and the AI fallback.
+- [docs/recordings.md](docs/recordings.md): packing clips, the package photo and its email, storage and retention.
 - [docs/addresses.md](docs/addresses.md): the shipping address check, the official lists and what a person decides.
 - [docs/operations.md](docs/operations.md): settings, deployment, going live step by step.
 - [docs/open-questions.md](docs/open-questions.md): what still needs an answer.

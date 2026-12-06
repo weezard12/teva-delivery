@@ -1,0 +1,16 @@
+# Garage, the S3 storage of the packing clips and photos (docs/recordings.md): one node, no
+# replication, reached only by the warehouse service on its own Docker network. The secrets
+# come from the environment (GARAGE_RPC_SECRET, GARAGE_DEFAULT_*), never from this file.
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+# SQLite: the metadata survives an unclean stop (LMDB is faster, which this load never needs).
+db_engine = "sqlite"
+metadata_auto_snapshot_interval = "6h"
+replication_factor = 1
+# IPv4: Docker networks often have no IPv6, and Garage stops when it cannot bind [::].
+rpc_bind_addr = "0.0.0.0:3901"
+rpc_public_addr = "127.0.0.1:3901"
+
+[s3_api]
+s3_region = "garage"
+api_bind_addr = "0.0.0.0:3900"

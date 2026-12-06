@@ -11,13 +11,16 @@ from datetime import timedelta
 
 from ..core.clock import Clock
 from ..core.config import Settings
+from ..domain.ports import Mailer, ObjectStore
 from ..services.context import Providers
 from ..services.warehouse_config import WarehouseConfig
 from .cargo import CargoClient
 from .demo import DemoCarrier, DemoPrinter, DemoStore
 from .interpreter import ClaudeInterpreter
 from .konimbo import KonimboClient
+from .mail import DemoMailer, SmtpMailer
 from .mock_admin import MockStoreAdmin
+from .object_store import LocalObjectStore, S3ObjectStore
 from .places import GovIlClient, OfficialPlaces
 from .printer import PrinterClient
 from .speech import SpeechClient
@@ -52,6 +55,8 @@ def build_providers(
         providers.interpreter = ClaudeInterpreter(
             settings.anthropic_api_key.get_secret_value(), model=settings.ai_model
         )
+    providers.media = build_media(settings)
+    providers.mailer = build_mailer(settings)
     return providers
 
 
@@ -65,6 +70,37 @@ def build_places(settings: Settings, clock: Clock) -> OfficialPlaces:
         every=timedelta(days=settings.address_lists_days),
         clock=clock,
     )
+
+
+def build_media(settings: Settings) -> ObjectStore | None:
+    """The bucket of clips and photos; demo mode keeps them in a folder when none is set."""
+    if settings.storage_url is not None:
+        return S3ObjectStore(
+            str(settings.storage_url).rstrip("/"),
+            settings.storage_bucket,
+            region=settings.storage_region,
+            access_key=settings.storage_access_key.get_secret_value(),
+            secret_key=settings.storage_secret_key.get_secret_value(),
+        )
+    if settings.mode == "demo":
+        return LocalObjectStore(settings.media_directory)
+    return None
+
+
+def build_mailer(settings: Settings) -> Mailer | None:
+    if settings.mail_provider == "smtp":
+        return SmtpMailer(
+            settings.mail_smtp_host,
+            settings.mail_smtp_port,
+            security=settings.mail_smtp_security,
+            username=settings.mail_smtp_username,
+            password=settings.mail_smtp_password.get_secret_value(),
+            sender=settings.mail_from.strip(),
+            sender_name=settings.mail_from_name,
+            reply_to=settings.mail_reply_to.strip(),
+        )
+    # Demo mode keeps its emails in memory.
+    return DemoMailer() if settings.mode == "demo" else None
 
 
 def build_safe_providers(settings: Settings, shared: Providers) -> Providers:
@@ -85,6 +121,8 @@ def build_safe_providers(settings: Settings, shared: Providers) -> Providers:
         ),
         transcriber=shared.transcriber,
         interpreter=shared.interpreter,
+        # The same bucket (its clips under "safe/"); no mailer: safe mode never sends.
+        media=shared.media,
     )
 
 
@@ -106,6 +144,8 @@ def build_mock_providers(settings: Settings, shared: Providers) -> Providers:
             settings.konimbo_mock_token.get_secret_value(),
             base_url=settings.konimbo_mock_base_url,
         ),
+        # The same bucket (its clips under "mock/"); no mailer: the mock store never sends.
+        media=shared.media,
     )
 
 
@@ -117,6 +157,8 @@ def close_providers(providers: Providers) -> None:
         providers.transcriber,
         providers.interpreter,
         providers.mock_reset,
+        providers.media,
+        providers.mailer,
     ):
         close = getattr(provider, "close", None)
         if callable(close):

@@ -6,7 +6,7 @@ Provider failures are ``ProviderError`` with a stable code and whether a write m
 happened.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -302,3 +302,78 @@ class PlaceDirectory(Protocol):
     def refresh(self, *, wait: bool = False) -> None:
         """Read the lists again when they are due (on a thread of its own unless ``wait``)."""
         ...
+
+
+@dataclass(frozen=True, slots=True)
+class StoredObject:
+    """An object read from the media storage: its bytes, a range of them or all of them."""
+
+    chunks: Iterator[bytes]
+    # The bytes this answer carries, and the whole object's size.
+    length: int
+    total: int
+    content_type: str
+    # Releases the connection behind ``chunks`` when the answer stops early.
+    close: Callable[[], None] | None = None
+
+
+class ObjectStore(Protocol):
+    """Where packing clips and package photos are kept: an S3 bucket, or a folder in demo mode.
+
+    Keys are the service's own (``normal/recordings/2026/12/05/<id>.webm``) and never hold a
+    name, a phone or an address. Failures are ``ProviderError`` (``storage_unavailable``)."""
+
+    def put(self, key: str, data: bytes, *, content_type: str) -> None: ...
+
+    def put_file(self, key: str, path: str, *, content_type: str) -> None: ...
+
+    def get(self, key: str, *, start: int | None = None, end: int | None = None) -> StoredObject:
+        """The object, or the bytes ``start`` to ``end`` (both included). Raises
+        ``ProviderError("storage_not_found")`` when it is gone."""
+        ...
+
+    def download(self, key: str, path: str) -> None: ...
+
+    def delete(self, keys: Sequence[str]) -> None: ...
+
+    def check(self) -> None:
+        """Raises ``ProviderError`` when the bucket cannot be reached."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class MailAttachment:
+    filename: str
+    content_type: str
+    data: bytes
+    # Shown inside the message (the HTML part refers to it as cid:<content_id>).
+    content_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MailMessage:
+    to: str
+    subject: str
+    text: str
+    html: str
+    attachments: tuple[MailAttachment, ...] = ()
+    # Fixed per message, so a provider that keeps message IDs can tell a repeat.
+    message_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MailReceipt:
+    provider: str
+    message_id: str | None = None
+
+
+class Mailer(Protocol):
+    """Sends one email to a customer. Any provider (SMTP today, an API later) implements it.
+
+    ``ProviderError.sent`` says whether the message may have left: a send that may have
+    happened is never repeated without a person."""
+
+    @property
+    def name(self) -> str: ...
+
+    def send(self, message: MailMessage) -> MailReceipt: ...

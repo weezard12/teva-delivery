@@ -27,7 +27,9 @@ from ..domain.enums import (
 )
 from ..domain.errors import ServiceError
 from ..domain.identity import Principal
+from ..domain.media import new_id
 from ..persistence.models import ActionRequest, Fulfillment, Line, Note, PackingEvent
+from . import photo_step
 from .addresses import require_address_clear
 from .completion import PURPOSE_PICKUP, Completion, jobs_with
 from .context import Context
@@ -46,6 +48,9 @@ CHANGING = frozenset(
         Action.REPORT_MISSING_INVENTORY,
         Action.UNDO_MISSING_INVENTORY,
         Action.COMPLETE_ORDER,
+        Action.TAKE_PACKAGE_PHOTO,
+        Action.CONFIRM_PACKAGE_PHOTO,
+        Action.SKIP_PACKAGE_PHOTO,
     }
 )
 READING = frozenset({Action.GET_REMAINING_PRODUCTS, Action.READ_ORDER_NOTES})
@@ -66,6 +71,8 @@ class ActionInput:
     source: ActionSource = ActionSource.MANUAL
     utterance_id: str | None = None
     idempotency_key: str | None = None
+    # The package photo to confirm (none: the newest one taken).
+    photo_id: str | None = None
 
     def fingerprint(self, fulfillment_id: int) -> str:
         data = asdict(self)
@@ -194,10 +201,17 @@ class Packing:
             Action.REPORT_MISSING_INVENTORY: self._report_missing,
             Action.UNDO_MISSING_INVENTORY: self._undo_missing,
             Action.COMPLETE_ORDER: self._complete,
+            Action.TAKE_PACKAGE_PHOTO: self._take_photo,
+            Action.CONFIRM_PACKAGE_PHOTO: self._confirm_photo,
+            Action.SKIP_PACKAGE_PHOTO: self._skip_photo,
         }[action]
         outcome = handler(session, actor, fulfillment, request)
         changed(session, self.context.events, fulfillment, now)
         return outcome
+
+    def check_holder(self, fulfillment: Fulfillment, actor: Principal) -> None:
+        """The order is open for packing and held by this employee, or a ``ServiceError``."""
+        self._check_holder(fulfillment, actor)
 
     def _check_holder(self, fulfillment: Fulfillment, actor: Principal) -> None:
         state = FulfillmentState(fulfillment.state)
@@ -530,6 +544,7 @@ class Packing:
             raise ServiceError("incomplete_order", message=f"אי אפשר לסיים עדיין. {speech}")
         # Finishing sends the order on its way: not while it waits for the customer.
         require_address_clear(fulfillment)
+        photo_step.require_photo(session, self.context, fulfillment)
         now = self.context.now()
         move(
             session, fulfillment, FulfillmentState.PACKED, actor=actor.id, now=now, reason="packed"
@@ -542,10 +557,47 @@ class Packing:
         fulfillment.clarification_until = None
         self._log(session, actor, fulfillment, request, EventKind.COMPLETED)
         self.completion.advance(session, fulfillment)
+        emails = photo_step.queue_emails(session, self.context, fulfillment)
         speech = "ההזמנה נארזה."
         if fulfillment.state == FulfillmentState.COMPLETED:
             speech += " היא מסומנת כממתינה לאיסוף."
-        return Outcome(message=speech, speech=speech)
+        if emails:
+            speech += " תמונת החבילה תישלח ללקוח במייל."
+        return Outcome(message=speech, speech=speech, data={"emails": emails} if emails else {})
+
+    # The package photo.
+
+    def _take_photo(
+        self, session: Session, actor: Principal, fulfillment: Fulfillment, request: ActionInput
+    ) -> Outcome:
+        """The screen takes the photo; this only says it may (a spoken "צלם")."""
+        photo_step.check_takeable(session, self.context, fulfillment)
+        speech = "מצלם את החבילה."
+        return Outcome(message=speech, speech=speech, data={"camera": "photo"})
+
+    def _confirm_photo(
+        self, session: Session, actor: Principal, fulfillment: Fulfillment, request: ActionInput
+    ) -> Outcome:
+        now = self.context.now()
+        photo = photo_step.confirm(session, self.context, fulfillment, request.photo_id, now)
+        self._log(session, actor, fulfillment, request, EventKind.PHOTO_CONFIRMED)
+        speech = "התמונה נשמרה."
+        if photo_step.emails_on(self.context):
+            speech += " היא תישלח ללקוח במייל כשתסיימו את ההזמנה."
+        return Outcome(message=speech, speech=speech, data={"photo_id": photo.id})
+
+    def _skip_photo(
+        self, session: Session, actor: Principal, fulfillment: Fulfillment, request: ActionInput
+    ) -> Outcome:
+        now = self.context.now()
+        photo = photo_step.skip(
+            session, self.context, fulfillment, actor.id, request.reason, new_id(), now
+        )
+        self._log(
+            session, actor, fulfillment, request, EventKind.PHOTO_SKIPPED, reason=photo.reason
+        )
+        speech = "נרשם שאין תמונה לחבילה."
+        return Outcome(message=speech, speech=speech, data={"photo_id": photo.id})
 
     def reopen(self, actor: Principal, fulfillment_id: int) -> ActionResult:
         """Back from packed to packing, before anything was sent to Konimbo for pickup."""
@@ -571,6 +623,7 @@ class Packing:
             fulfillment.lease_until = now + timedelta(seconds=context.settings.lease_seconds)
             fulfillment.packed_at = None
             log_event(session, fulfillment, EventKind.REOPENED, actor=actor.id, now=now)
+            photo_step.on_reopen(session, fulfillment, now)
             changed(session, context.events, fulfillment, now)
             message = "ההזמנה נפתחה מחדש לאריזה."
             return ActionResult(

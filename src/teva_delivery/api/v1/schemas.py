@@ -28,6 +28,8 @@ class ActionBody(Body):
     idempotency_key: str | None = Field(default=None, pattern=KEY_PATTERN)
     # After completing, open the next order.
     auto_next: bool = False
+    # confirm_package_photo: the photo on the screen (none: the newest one taken).
+    photo_id: str | None = Field(default=None, pattern=r"^[0-9a-fA-F-]{32,36}$")
 
 
 class SkipBody(Body):

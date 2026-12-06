@@ -22,7 +22,7 @@ jobs:
     # repository is public, so a pull request from a fork runs on GitHub's runners instead and
     # code from outside never reaches the local machines. The same rule is on every job below.
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'zoomies-ubuntu' }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,11 +32,20 @@ jobs:
           python-version-file: .python-version
           cache: pip
           cache-dependency-path: pyproject.toml
+      - name: Install ffmpeg, which joins the packing clips (the image has it too)
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install --yes --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -version | sed -n 1p
       - run: python -m pip install -e ".[dev]"
       - run: python -m ruff check
       - run: python -m ruff format --check
       - run: python -m mypy src tests
       - run: python -m pytest --cov --cov-report=term
+        env:
+          TEVA_TEST_FFMPEG: required
 
   postgres:
     name: Tests against PostgreSQL
@@ -68,11 +77,61 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest tests/integration -m postgres -v
 
+  storage:
+    name: Tests against the S3 storage (Garage)
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'zoomies-ubuntu' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e ".[dev]"
+      - name: Start the storage container as the deploy builds it
+        run: |
+          access="GK$(openssl rand -hex 12)"
+          secret=$(openssl rand -hex 32)
+          echo "::add-mask::$secret"
+          docker build --tag teva-delivery-storage-ci deploy/storage
+          docker run --detach --name ci-storage --publish 3900:3900 \
+            --env GARAGE_RPC_SECRET="$(openssl rand -hex 32)" \
+            --env GARAGE_DEFAULT_ACCESS_KEY="$access" --env GARAGE_DEFAULT_SECRET_KEY="$secret" \
+            --env GARAGE_DEFAULT_BUCKET=teva-ci teva-delivery-storage-ci
+          health=""
+          for _ in $(seq 45); do
+            health=$(docker inspect --format '{{.State.Health.Status}}' ci-storage)
+            [[ $health == healthy ]] && break
+            sleep 2
+          done
+          if [[ $health != healthy ]]; then
+            docker logs --tail 40 ci-storage
+            exit 1
+          fi
+          # The published port is on the Docker daemon's host, which on the workspace runners
+          # is the daemon next to the job.
+          host=127.0.0.1
+          if [[ ${DOCKER_HOST:-} =~ ^tcp://([^:/]+) ]]; then host=${BASH_REMATCH[1]}; fi
+          {
+            echo "TEVA_TEST_S3_URL=http://$host:3900"
+            echo "TEVA_TEST_S3_BUCKET=teva-ci"
+            echo "TEVA_TEST_S3_REGION=garage"
+            echo "TEVA_TEST_S3_ACCESS_KEY=$access"
+            echo "TEVA_TEST_S3_SECRET_KEY=$secret"
+          } >> "$GITHUB_ENV"
+      - run: python -m pytest tests/providers -m s3 -v
+      - name: Show the storage container log
+        if: failure()
+        run: docker logs --tail 80 ci-storage || true
+
   image:
     name: Build and smoke-test the Docker image
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'zoomies-ubuntu' }}
-    timeout-minutes: 20
-    needs: [verify, postgres]
+    timeout-minutes: 25
+    needs: [verify, postgres, storage]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,6 +145,37 @@ jobs:
           printf '%s\n' 'TEVA_AUTH_DISABLED=true' > deploy/runtime.env
           docker network create "$TEVA_STACK"
           docker compose -f deploy/compose.yml up --build --pull never --wait --wait-timeout 60
+      - name: Start Compose with the storage container and check it from the service
+        env:
+          COMPOSE_PROJECT_NAME: teva-delivery-ci-storage
+          TEVA_STACK: teva-ci-storage
+          TEVA_MODE: demo
+        run: |
+          access="GK$(openssl rand -hex 12)"
+          secret=$(openssl rand -hex 32)
+          echo "::add-mask::$secret"
+          cat > deploy/runtime.env <<ENV
+          TEVA_AUTH_DISABLED=true
+          TEVA_STORAGE_URL=http://teva-delivery-storage:3900
+          TEVA_STORAGE_BUCKET=teva-packing
+          TEVA_STORAGE_ACCESS_KEY=$access
+          TEVA_STORAGE_SECRET_KEY=$secret
+          ENV
+          source deploy/storage-env.sh deploy/runtime.env
+          docker network create "$TEVA_STACK"
+          compose=(docker compose -f deploy/compose.yml -f deploy/compose.storage.yml)
+          if ! "${compose[@]}" up --build --pull never --wait --wait-timeout 120; then
+            "${compose[@]}" logs --no-color --tail 60
+            exit 1
+          fi
+          # Writes, reads a range of, and deletes one file with the service's own client, and
+          # says whether ffmpeg is in the image.
+          "${compose[@]}" exec -T delivery python -m teva_delivery.media_check storage
+          "${compose[@]}" exec -T delivery ffmpeg -hide_banner -version | sed -n 1p
+          # A restart finds Garage's layout, bucket and key and changes nothing.
+          "${compose[@]}" restart storage
+          "${compose[@]}" up --pull never --wait --wait-timeout 120
+          "${compose[@]}" exec -T delivery python -m teva_delivery.media_check storage
       - name: Start Compose in live mode against PostgreSQL, before any provider key exists
         env:
           COMPOSE_PROJECT_NAME: teva-delivery-ci-live
@@ -337,6 +427,11 @@ jobs:
               exit 1
             fi
             export KONIMBO_MOCK_TOKEN
+          fi
+          if grep -Eq '^TEVA_STORAGE_URL=http://teva-delivery-storage[:/]' deploy/runtime.env; then
+            compose+=(-f deploy/compose.storage.yml)
+            # Garage gets the service's bucket and key, and nothing else of runtime.env.
+            source deploy/storage-env.sh deploy/runtime.env
           fi
           # Safe mode (a Konimbo token) keeps its orders in a database of its own: create it
           # when it is missing. Without it the service still starts, with safe mode unavailable.

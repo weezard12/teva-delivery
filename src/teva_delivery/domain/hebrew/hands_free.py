@@ -1,7 +1,7 @@
 """Hands-free listening: what the screen may do with speech nobody addressed to it.
 
 With the microphone open all the time, every sentence in the room reaches the parser, so it
-may act on far less than a sentence somebody pressed the button for. Only five things are
+may act on far less than a sentence somebody pressed the button for. Only six things are
 done without being asked for explicitly:
 
 - a product the order still needs, named on its own or in passing ("סרום שפע", "הנה סרום שפע
@@ -14,7 +14,9 @@ done without being asked for explicitly:
   service still refuses it while something is not marked, and says what is left;
 - moving on to the next order, only when it is asked for in full ("עבור להזמנה הבאה", "הזמנה
   הבאה בבקשה"): a bare "הבאה" is a word of the conversation. The service still refuses it
-  while the order in hand is not completed, and says what is left.
+  while the order in hand is not completed, and says what is left;
+- the package photo, in a short sentence: "צלם" takes it (another can be taken), "אשר תמונה"
+  keeps it. The service refuses both while the photo is off.
 
 Everything else (going back, skipping, pausing, printing, reporting what is missing, questions
 about the order) waits for the button, the press-to-talk microphone or the keyboard.
@@ -45,6 +47,7 @@ from .commands import (
     content_words,
     has_any,
     mention_commands,
+    photo_command,
     resolve_mention,
 )
 from .matcher import MatchResult, Mention, find_mentions
@@ -138,6 +141,10 @@ def parse_hands_free(transcript: str, context: OrderContext) -> ParseResult:
         # A packed order, or none open: there is nothing to pack, so no product, note or
         # "cancel" is anybody's request, and the next order was the only thing to hear.
         return ParseResult(ignored="unrelated")
+
+    # "צלם" takes the photo (it can be taken again), "אשר תמונה" keeps it.
+    if photo := photo_command(words, context, transcript):
+        return ParseResult(commands=(photo,))
 
     if context.notes and (note := confirm_note(words, context)):
         return ParseResult(commands=(note,))

@@ -30,6 +30,7 @@ from ..core.config import (
 from ..domain.enums import Category, ShippingProfile
 from ..domain.errors import ServiceError
 from ..domain.hebrew.text import normalize
+from ..domain.media import DEFAULT_BODY, DEFAULT_SUBJECT
 from ..persistence.database import Database
 from ..persistence.models import RuntimeSetting
 
@@ -132,6 +133,24 @@ class WarehouseConfig(BaseModel):
     # Groups that look like orders placed apart on purpose ("כנראה הזמנות נפרדות בכוונה") hold
     # their orders out of the queue until a person decides, as possible duplicates do.
     hold_intentional_multiple: bool = False
+    # Packing clips and the package photo (docs/recordings.md). New features, each optional
+    # and off until an admin turns it on (Refael, 2026-12-05); both need the media storage.
+    recording: bool = False
+    package_photo: bool = False
+    # With the photo on: finishing an order waits for a confirmed photo, or "no photo" with
+    # the packer's reason. Its own switch, off by default; it does nothing while the photo is
+    # off.
+    package_photo_required: bool = False
+    # The confirmed photo is emailed to the customer. Only normal mode sends; safe mode and the
+    # mock store keep each email as a test.
+    photo_email: bool = False
+    photo_email_subject: str = Field(default=DEFAULT_SUBJECT, min_length=1, max_length=200)
+    photo_email_body: str = Field(default=DEFAULT_BODY, min_length=1, max_length=3000)
+    # How long clips and photos are kept, in days.
+    recording_days: int = Field(default=60, ge=1, le=730)
+    photo_days: int = Field(default=365, ge=1, le=1825)
+    # The most the clips and photos may take, in GB (0: no limit). Past it the oldest clips go.
+    media_cap_gb: int = Field(default=0, ge=0, le=100_000)
 
     @field_validator(
         "status_regular",
@@ -199,6 +218,8 @@ class WarehouseConfig(BaseModel):
             raise ValueError("סטטוס ההכנה לא יכול להיות סטטוס של שלב או של המתנה לאיסוף.")
         if self.status_transmit and self.status_transmit in categories:
             raise ValueError("הסטטוס ששולח ל-Cargo לא יכול להיות סטטוס של שלב.")
+        if self.photo_email and not self.package_photo:
+            raise ValueError("שליחת התמונה ללקוח צריכה את צילום החבילה.")
         return self
 
     def _stages_apart(self) -> None:

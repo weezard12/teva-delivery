@@ -10,8 +10,13 @@ teva-frontend (warehouse module) ──/services/delivery/──▶ teva-deliver
                                                             ├─▶ teva-printer (Cargo labels, the employee's session passed on)
                                                             ├─▶ stt (local faster-whisper, Hebrew)
                                                             ├─▶ data.gov.il (official city and street lists, public)
-                                                            └─▶ Claude (optional, product names only)
+                                                            ├─▶ Claude (optional, product names only)
+                                                            ├─▶ S3 storage (Garage: packing clips, package photos)
+                                                            └─▶ SMTP (optional, the customer's photo email)
 ```
+
+A second thread, the media worker, joins packing clips (ffmpeg) and deletes old ones
+([recordings.md](recordings.md)).
 
 ## Layers
 
@@ -32,7 +37,10 @@ teva-frontend (warehouse module) ──/services/delivery/──▶ teva-deliver
   the catalog read a few pages at a time, what is sold out, and what the open orders need),
   `duplicates`, `aliases`, `addresses` (the address check on imported orders and what a
   person decides about it, [addresses.md](addresses.md)), `overview` (readiness, settings), `worker` (the outbox runner),
-  `stores` and `confirmation`.
+  `stores` and `confirmation`. Packing clips and photos: `recordings` (clips and their
+  pieces), `photos` (the package photo and the customer email job), `photo_step` (the photo
+  before "סיום הזמנה"), `media_worker` (joining and retention) and `media_review` (the review
+  screen's search).
   In live mode up to three stores run side by side, the modes an admin chooses between: the
   mock Konimbo store (`TEVA_KONIMBO_MOCK_URL`), safe mode (the real Konimbo through a
   read-only client) and normal mode. Each has its own database, providers, services and
@@ -122,6 +130,17 @@ their transaction commits. `/api/v1/events` (WebSocket) forwards them; the scree
 Each event names its store (`"store"`), and a screen hears only the store it serves; a switch
 of store sends `{"type": "store", "active"}`, and the screen refetches everything.
 
+## Packing clips and package photos
+
+Optional, each behind its own switch on the settings screen, all off at first
+([recordings.md](recordings.md)). The packing screen films each visit to an order as one clip,
+sent in 5-second pieces that the browser keeps until the service has them; the media worker
+joins them into one file. Before "סיום הזמנה" the packer may photograph the open box; a
+confirmed photo is kept with the package, and when the order is finished an outbox job
+(`customer.email`) emails it to the customer, once, from normal mode only. Files live in an S3
+bucket only the service reaches; the rows (`recordings`, `recording_pieces`,
+`recording_orders`, `package_photos`) are in each mode's own database.
+
 ## Privacy
 
 Logs carry request IDs, job and order IDs, codes and counts: never customer names, phones,
@@ -129,5 +148,8 @@ addresses, tokens, cookies or label links (httpx's own request log is silenced b
 Konimbo's token travels in the URL). An exception is logged as its type and frames, never its
 text, which can hold SQL parameters or a provider's answer (`core/logging.py`); the log screen
 shows the same records to admins (`core/logbook.py`, `GET /api/v1/logs`). Phones and e-mails are masked in the duplicate review.
+Storage keys name the mode, a date and a random ID, never a customer; clips and photos are
+served only through the service, to admins (and a photo to the packer who took it), and an
+email's address is shown masked.
 The AI sees product names, quantities and masked packing notes, never contact details.
 The address check runs in the service over public lists it downloads, so no address leaves it.

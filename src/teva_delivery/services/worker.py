@@ -25,6 +25,11 @@ from .context import Context
 logger = logging.getLogger("teva_delivery.worker")
 
 JOBS_PER_ROUND = 10
+# A job that ran out of attempts while running may have done its work: a shipment created, an
+# email sent. A person decides; it is never repeated by itself.
+UNCERTAIN_WHEN_ABANDONED = (JobKind.CARGO_CREATE_SHIPMENT, JobKind.CUSTOMER_EMAIL)
+# Jobs that neither wait for an order's Konimbo writes nor hold them up.
+INDEPENDENT = (JobKind.KONIMBO_FIND_SHIPMENT, JobKind.CUSTOMER_EMAIL)
 
 
 @dataclass(slots=True)
@@ -158,7 +163,7 @@ class Worker:
                     # Out of attempts while running: the handler never finished.
                     job.state = (
                         JobState.UNCERTAIN
-                        if job.kind == JobKind.CARGO_CREATE_SHIPMENT
+                        if job.kind in UNCERTAIN_WHEN_ABANDONED
                         else JobState.FAILED
                     )
                     job.last_error = job.last_error or "job_abandoned"
@@ -185,8 +190,9 @@ class Worker:
         return not context.in_trial(orders)
 
     def _waits_for_earlier(self, session: Session, job: Job) -> bool:
-        """Konimbo writes for one order run in order. Reading the shipment back never waits."""
-        if job.kind == JobKind.KONIMBO_FIND_SHIPMENT:
+        """Konimbo writes for one order run in order. Reading the shipment back and the
+        customer's email never wait, and nothing waits for them."""
+        if job.kind in INDEPENDENT:
             return False
         earlier = session.scalars(
             select(Job.id)
@@ -194,7 +200,7 @@ class Worker:
                 Job.order_id == job.order_id,
                 Job.id < job.id,
                 Job.state.in_(list(ACTIVE_JOB_STATES)),
-                Job.kind != JobKind.KONIMBO_FIND_SHIPMENT,
+                Job.kind.not_in(list(INDEPENDENT)),
             )
             .limit(1)
         ).first()

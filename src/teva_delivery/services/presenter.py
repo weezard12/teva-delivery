@@ -36,7 +36,7 @@ from ..persistence.models import (
     Shipment,
 )
 from ..providers.product_images import Picture
-from . import trial
+from . import photo_step, trial
 from .addresses import address_view, worth_showing
 from .completion import Completion, latest_shipment, prints_for
 from .context import Context
@@ -231,6 +231,13 @@ class Presenter:
             completed_at=fulfillment.completed_at,
             auto_print_due=auto_print_due,
             addresses=[address_view(order) for order in self._orders(fulfillment)],
+            photo=photo_step.step(session, context, fulfillment),
+            recording=(
+                config.recording
+                and context.providers.media is not None
+                and state == FulfillmentState.PACKING
+                and held_by(fulfillment, viewer.id, now)
+            ),
         )
 
     def queue_item(

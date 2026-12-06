@@ -29,11 +29,16 @@ and teva-printer (labels). Start with `docs/architecture.md`; `README.md` lists 
   screens serve, `confirmation.py`: normal mode's confirmation before a write to the real
   store, `trial.py`: normal mode limited to chosen orders, `shared_settings.py`: the one set
   of warehouse settings safe mode and normal mode work by, and `readings.py`: what the two
-  share about reading the store.
+  share about reading the store. Packing clips and package photos (`docs/recordings.md`):
+  `recordings`, `photos`, `photo_step`, `media_worker` (its own thread: joins clips, deletes
+  old ones) and `media_review`.
 - `src/teva_delivery/api/` - routers under `/api/v1` (`packing.py`, `office.py`, `events.py`,
-  `logs.py`, `stock.py`), dependencies (sign-in), error handlers, the request-ID middleware.
+  `logs.py`, `stock.py`, `media.py`), dependencies (sign-in), error handlers, the request-ID
+  middleware.
 - `src/teva_delivery/cargo_check.py` - asks Cargo for one shipment's label with the API key
   alone, prints nothing (`deploy/setup-cargo.sh` runs it in the service's container).
+- `src/teva_delivery/media_check.py` - checks the clip storage, ffmpeg and the mail server
+  (`deploy/setup-recordings.sh` and `deploy/setup-mail.sh` run it in the service's container).
 - `src/teva_delivery/mock_konimbo/` - a mock Konimbo store for tests and trials (its own
   process, `python -m teva_delivery.mock_konimbo`); the service never imports it.
 - `stt/` - the separate speech recognition service (faster-whisper, Python 3.12 image).
@@ -96,6 +101,12 @@ SQLite and PostgreSQL.
   `Completion.on_claim` writes it to every order of the package each time packing starts,
   never twice, never over the status that sent the order to Cargo. The settings cannot leave
   it empty.
+- **Clips, photos and customer emails are optional.** Each has its own switch on the
+  settings screen, off by default (Refael, 2026-12-05). A customer email is an outbox job
+  (`customer.email`), one per order ever, sent only from normal mode (and only for the trial's
+  orders during a trial); a lost answer makes it `uncertain`, never sent again by itself.
+  Storage keys never name a customer; clips and photos reach a browser only through the
+  service.
 - **Never log or expose sensitive content.** Logs carry request IDs, job and order IDs, codes and
   counts. Never customer names, phones, addresses, e-mails, tokens, cookies, label links, voice
   audio or provider error bodies. An exception is logged as its type and frames, never its text

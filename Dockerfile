@@ -10,7 +10,11 @@ ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TEVA_DATA_DIR=/data
-RUN useradd --system --uid 10001 --no-create-home delivery \
+# ffmpeg joins the pieces of a packing clip into one file a player can seek in (no re-encoding).
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --no-create-home delivery \
     && mkdir -p /data && chown delivery /data
 COPY --from=build /opt/venv /opt/venv
 WORKDIR /app

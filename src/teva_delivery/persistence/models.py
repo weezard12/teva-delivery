@@ -431,3 +431,84 @@ class StatusOption(Base):
     title: Mapped[str] = mapped_column(String(200), primary_key=True)
     last_seen_at: Mapped[datetime]
     orders_seen: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Recording(Base):
+    """A packing clip: one visit of the packing screen to one package.
+
+    The screen names it (a UUID), so a clip it started while the network was down is the same
+    clip once it reaches the service. Its pieces are kept until the clip is joined."""
+
+    __tablename__ = "recordings"
+    __table_args__ = (Index("ix_recordings_state_last", "state", "last_piece_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    fulfillment_id: Mapped[int] = mapped_column(ForeignKey("fulfillments.id"), index=True)
+    actor: Mapped[str] = mapped_column(String(256), index=True)
+    # The packing station's name, as its screen calls itself (optional).
+    station: Mapped[str | None] = mapped_column(String(60), default=None)
+    mime: Mapped[str] = mapped_column(String(120))
+    state: Mapped[str] = mapped_column(String(20))
+    # On the service's clock: the screen's times are moved by the gap between its clock and
+    # the service's when it reported them.
+    started_at: Mapped[datetime] = mapped_column(index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(default=None)
+    end_reason: Mapped[str | None] = mapped_column(String(30), default=None)
+    # What the screen said it sent (None until it said the clip ended), and what arrived.
+    expected_pieces: Mapped[int | None] = mapped_column(Integer, default=None)
+    pieces: Mapped[int] = mapped_column(Integer, default=0)
+    bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, default=None)
+    object_key: Mapped[str | None] = mapped_column(String(300), default=None)
+    poster_key: Mapped[str | None] = mapped_column(String(300), default=None)
+    # The joined file was rewritten so a player can seek in it (ffmpeg); False: kept as sent.
+    seekable: Mapped[bool] = mapped_column(Boolean, default=False)
+    error_code: Mapped[str | None] = mapped_column(String(60), default=None)
+    last_piece_at: Mapped[datetime | None] = mapped_column(default=None)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+    deleted_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class RecordingPiece(Base):
+    """A few seconds of a clip, as the screen sent it, until the clip is joined."""
+
+    __tablename__ = "recording_pieces"
+
+    recording_id: Mapped[str] = mapped_column(ForeignKey("recordings.id"), primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    received_at: Mapped[datetime]
+
+
+class RecordingOrder(Base):
+    """The store orders a clip shows, as the package held them when it was filmed, so a clip
+    is found by its order number even after the package was merged into another."""
+
+    __tablename__ = "recording_orders"
+
+    recording_id: Mapped[str] = mapped_column(ForeignKey("recordings.id"), primary_key=True)
+    order_id: Mapped[str] = mapped_column(String(40), primary_key=True, index=True)
+
+
+class PackagePhoto(Base):
+    """The photo of an open box before it is closed, or the packer's reason for none."""
+
+    __tablename__ = "package_photos"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    fulfillment_id: Mapped[int] = mapped_column(ForeignKey("fulfillments.id"), index=True)
+    actor: Mapped[str] = mapped_column(String(256))
+    state: Mapped[str] = mapped_column(String(20))
+    object_key: Mapped[str | None] = mapped_column(String(300), default=None)
+    bytes: Mapped[int] = mapped_column(Integer, default=0)
+    reason: Mapped[str | None] = mapped_column(String(300), default=None)
+    taken_at: Mapped[datetime] = mapped_column(index=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(default=None)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+    deleted_at: Mapped[datetime | None] = mapped_column(default=None)
+    # The package was reopened since: the box may hold something else now, so the next
+    # finish needs a new photo. The photo itself stays (it may have been emailed).
+    superseded_at: Mapped[datetime | None] = mapped_column(default=None)

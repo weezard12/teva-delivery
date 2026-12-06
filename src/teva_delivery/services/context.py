@@ -10,7 +10,9 @@ from ..domain.ports import (
     Carrier,
     Interpreter,
     LabelPrinter,
+    Mailer,
     MockStoreReset,
+    ObjectStore,
     OrderStore,
     PlaceDirectory,
     Transcriber,
@@ -31,6 +33,11 @@ class Providers:
     interpreter: Interpreter | None = None
     # The mock store only: its own reset, which Konimbo has no counterpart for.
     mock_reset: MockStoreReset | None = None
+    # Packing clips and package photos (one bucket for every mode, each under its own name).
+    media: ObjectStore | None = None
+    # The customer email. Only normal mode (and the demo store) has one: safe mode and the
+    # mock store never send.
+    mailer: Mailer | None = None
 
 
 @dataclass(slots=True)
