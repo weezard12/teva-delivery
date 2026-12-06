@@ -179,3 +179,36 @@ def test_the_speech_image_build_is_plain_without_the_shared_cache(tmp_path: Path
     if shutil.which("bash") is None:
         pytest.skip("bash is not installed")
     assert _cached_build(tmp_path, "github-hosted") == ["build --pull stt"]
+
+
+def test_the_ffmpeg_install_keeps_its_packages_in_the_shared_cache() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
+    verify = _jobs(workflow)["verify"]
+    setup = verify.find("run: bash .github/shared-cache.sh pip apt")
+    install = verify.find("sudo apt-get install")
+    save = verify.find("bash .github/shared-cache.sh apt-save")
+    assert -1 < setup < install < save
+
+
+def test_apt_save_copies_new_downloads_only(tmp_path: Path) -> None:
+    if shutil.which("bash") is None:
+        pytest.skip("bash is not installed")
+    shared, archives = tmp_path / "shared" / "apt", tmp_path / "archives"
+    shared.mkdir(parents=True)
+    archives.mkdir()
+    (shared / "old_1_amd64.deb").write_bytes(b"old")
+    (archives / "old_1_amd64.deb").symlink_to(shared / "old_1_amd64.deb")
+    (archives / "new_2_amd64.deb").write_bytes(b"new")
+    (archives / "lock").write_bytes(b"")
+    subprocess.run(
+        ["bash", str(ROOT / ".github" / "shared-cache.sh"), "apt-save"],
+        check=True,
+        capture_output=True,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "ZOOMIES_CACHE": str(tmp_path / "shared"),
+            "ZOOMIES_APT_ARCHIVES": str(archives),
+        },
+    )
+    assert sorted(path.name for path in shared.iterdir()) == ["new_2_amd64.deb", "old_1_amd64.deb"]
+    assert (shared / "new_2_amd64.deb").read_bytes() == b"new"

@@ -52,9 +52,12 @@ The jobs run on the workspace's own runners (Zoomies, label `zoomies-ubuntu`), a
 do. The repository is public, so a pull request from a fork runs on GitHub's runners instead:
 code from outside never runs on the local machines. Zoomies starts a fresh runner with its own
 Docker for each job and sets `DOCKER_HOST` to it; the deploy job clears it before it talks to
-the server over SSH. Every Zoomies runner also mounts `/opt/zoomies-cache` from its host, which
-outlives the runners: `.github/shared-cache.sh` points pip's cache there, so the Python jobs
-skip GitHub's cache service, and `.github/cached-build.sh` keeps the speech image's BuildKit
+the server over SSH.
+
+Every Zoomies runner also mounts `/opt/zoomies-cache` from its host, a folder that outlives the
+runners. `.github/shared-cache.sh` keeps pip's downloads there (so the Python jobs skip GitHub's
+cache service) and the system packages apt downloads (ffmpeg's 181 packages), and lets dpkg skip
+its fsyncs on the throwaway runner. `.github/cached-build.sh` keeps the speech image's BuildKit
 layers there, so its packages are installed again only when `stt/` or its base image changes.
 Where the folder is missing or not writable (GitHub's runners, forks) the jobs use GitHub's
 cache and a plain `docker build` as before.
