@@ -228,6 +228,44 @@ def test_pickup_orders_are_not_checked(localities: PlaceIndex) -> None:
     assert (result.level, result.codes) == (AddressLevel.SKIPPED, ())
 
 
+@pytest.mark.parametrize(
+    "text", ['הרצל 3, ת"ד 45, חיפה', "ת.ד. 45 הרצל 3 חיפה", "הרצל 3 חיפה, תא דואר 7"]
+)
+def test_a_po_box_next_to_a_street_is_only_extra(localities: PlaceIndex, text: str) -> None:
+    # The office deletes the box and sends the order to the street (training video, stage 1).
+    result = check_address(text, PHONE, localities)
+    assert (result.level, result.codes) == (AddressLevel.NOTICE, ("address_po_box_extra",))
+    assert (result.street, result.number, result.city_code) == ("הרצל", "3", HAIFA)
+
+
+def test_a_po_box_in_a_small_locality_is_only_extra(localities: PlaceIndex) -> None:
+    result = check_address("ת.ד. 12, נהלל", PHONE, localities)
+    assert (result.level, result.codes) == (AddressLevel.NOTICE, ("address_po_box_extra",))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Di you coffe, מבצע נחשון 1, מבשרת ציון 10751",
+        "קיוסק הנביאים, הנביאים 3, ירושלים 10612",
+        "סופר הדקל BOX 10548",
+    ],
+)
+def test_a_pickup_point_order_names_its_point(localities: PlaceIndex, text: str) -> None:
+    result = check_address(text, None, localities, home_delivery=False, pickup_point=True)
+    assert (result.level, result.codes) == (AddressLevel.SKIPPED, ())
+
+
+@pytest.mark.parametrize("text", ["הרצל 12, תל אביב", None, "null"])
+def test_a_pickup_point_order_without_a_point_is_a_notice(
+    localities: PlaceIndex, text: str | None
+) -> None:
+    # The customer chose a pickup point and wrote a home address: the office sends such an
+    # order to customer service, and the packer is told before it is packed.
+    result = check_address(text, PHONE, localities, home_delivery=False, pickup_point=True)
+    assert (result.level, result.codes) == (AddressLevel.NOTICE, ("pickup_point_missing",))
+
+
 def test_every_finding_has_a_hebrew_message() -> None:
     for level, message in FINDINGS.values():
         assert level in (AddressLevel.PROBLEM, AddressLevel.NOTICE)

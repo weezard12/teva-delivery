@@ -29,8 +29,16 @@ is this service's job.
 
 ### `konimbo` (the default)
 
-Konimbo's own Cargo integration sends an order to Cargo when the order's status changes. The
-service does not create the shipment; it sets that status and reads the number back.
+Konimbo's own Cargo integration creates the shipment, and the service reads the number back.
+In the office's training video (stage 1, 2026-12-06) no status change sends an order: a person
+opens each order in Konimbo's admin, fixes the address for Cargo (street, number, city; notes
+for the courier) and presses שידור, before the order sheets and labels are printed. Konimbo
+then writes `CARGO SHIPMENT ID :<number>` as the order's last history line (the line reads
+right to left on the screen, so the pattern takes the number on either side of the words).
+With that flow `konimbo_status_transmit` stays empty: the service writes no transmit status,
+and the find job takes the number from the line the office's שידור wrote, however long before
+packing ended. A transmit status is only for a store whose integration does send on a status
+change:
 
 1. **Transmit.** At the moment `transmit_on` names, the service appends the *transmit* status
    (`konimbo_status_transmit`) to the primary order:

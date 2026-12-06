@@ -223,14 +223,16 @@ def test_each_stage_holds_what_the_offices_list_shows(live: Services, konimbo: K
     ]
     assert listings == [(AWAITING, None), (CONSOLIDATION, PAID), (URGENT, None), (NEW, None)]
     assert all("created_at_min" not in listing for listing in konimbo.listings())
-    # The packing screen's counts follow the office's order of the stages.
+    # The packing screen's counts follow the order the office works through its lists (the
+    # training video, stage 1): urgent first, then courier, pickup points, self pickup and
+    # consolidation.
     queue = live.work.queue(DANA)
     assert [(count.category, count.label, count.ready) for count in queue.counts] == [
-        (Category.CONSOLIDATION, "איחוד הזמנות", 1),
         (Category.URGENT, "מיוחדים דחופים", 1),
-        (Category.PICKUP_POINTS, "נקודות איסוף", 1),
         (Category.REGULAR, "שליח עד הבית", 2),
+        (Category.PICKUP_POINTS, "נקודות איסוף", 1),
         (Category.SELF_PICKUP, "איסוף עצמי", 1),
+        (Category.CONSOLIDATION, "איחוד הזמנות", 1),
     ]
     assert queue.awaiting_inventory == 1
 
@@ -347,15 +349,17 @@ def test_queue_follows_the_admin_lists_and_includes_orders_moved_to_waiting_stoc
 
     assert ids(Category.AWAITING_INVENTORY) == [waiting, moved]
     assert ids(Category.REGULAR) == [courier]
+    # Urgent first thing in the morning, then home courier, pickup points, self pickup and
+    # consolidation; the orders waiting for stock come last.
     assert ids() == [
-        waiting,
-        moved,
-        *reversed(consolidation),
         urgent_earlier,
         urgent_later,
-        box,
         courier,
+        box,
         *reversed(self_pickup),
+        *reversed(consolidation),
+        waiting,
+        moved,
     ]
 
 

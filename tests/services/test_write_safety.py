@@ -307,13 +307,17 @@ def test_an_order_whose_payment_no_longer_qualifies_is_left_alone(
 ) -> None:
     normal = live()
     store = konimbo(normal)
-    order_id = first_order(normal)
-    order = store.get_order(order_id)
     config = normal.context.config()
-    # Its stage takes paid orders only.
+    # The first order of a stage that takes paid orders only.
+    item = next(
+        item for item in normal.work.queue(DANA).items if item.category in config.paid_categories
+    )
+    order_id = item.order_ids[0]
+    order = store.get_order(order_id)
     assert config.stage_of(order.status_title, order.shipping_title, "שולם") is not None
     assert config.stage_of(order.status_title, order.shipping_title, "נכשל") is None
     store.edit(order_id, payment_status="נכשל")
+    normal.work.choose(DANA, category=item.category, batch=None)
     opened(normal)
     settle(normal, clock)
     assert job_with(normal, "preparing").last_error == "order_left_scope"

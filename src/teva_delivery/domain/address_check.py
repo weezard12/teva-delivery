@@ -31,6 +31,10 @@ FINDINGS: dict[str, tuple[AddressLevel, str]] = {
         "במקום כתובת כתוב משהו שאינו כתובת (למשל null או אין).",
     ),
     "address_po_box": (AddressLevel.PROBLEM, "הכתובת היא תא דואר, ושליח לא מגיע לתא דואר."),
+    "address_po_box_extra": (
+        AddressLevel.NOTICE,
+        "בכתובת יש גם תא דואר. השליח מגיע לרחוב ולמספר הבית, ותא הדואר לא נחוץ לו.",
+    ),
     "city_missing": (AddressLevel.PROBLEM, "לא כתובה עיר."),
     "city_unknown": (AddressLevel.PROBLEM, "העיר לא נמצאה ברשימת היישובים הרשמית."),
     "street_missing": (AddressLevel.PROBLEM, "לא כתוב רחוב."),
@@ -45,11 +49,26 @@ FINDINGS: dict[str, tuple[AddressLevel, str]] = {
     ),
     "phone_missing": (AddressLevel.NOTICE, "אין מספר טלפון, והשליח צריך טלפון כדי לתאם."),
     "phone_invalid": (AddressLevel.NOTICE, "מספר הטלפון לא נראה כמו מספר ישראלי תקין."),
+    "pickup_point_missing": (
+        AddressLevel.NOTICE,
+        "ההזמנה לנקודת איסוף, אבל בכתובת אין נקודת איסוף (שם ומספר הנקודה). ייתכן שהלקוח"
+        " כתב כתובת בית.",
+    ),
 }
 
 _SPACES = re.compile(r"\s+")
 # A post office box: "ת.ד. 123", 'ת"ד', "תא דואר", "תיבת דואר", "P.O. Box" (on folded text).
 _PO_BOX = re.compile(r" (?:תד|תא דואר|תיבת דואר|po box|pobox|p o box) ")
+# The same box with its number, as written, taken out before the street is read: a courier
+# goes to the street, and the box's number is not a house number.
+_PO_BOX_WRITTEN = re.compile(
+    r"(?<![א-תA-Za-z])(?:ת\s*[\"'׳״.]?\s*ד(?![א-ת])\.?|תא\s+דואר|תיבת\s+דואר"
+    r"|p\s*\.?\s*o\s*\.?\s*box)\s*[:\-.]?\s*\d*",
+    re.IGNORECASE,
+)
+# A pickup point's address names the point and ends with its number at Cargo ("Di you coffe,
+# מבצע נחשון 1, מבשרת ציון 10751", as the office's orders show): four to six digits.
+_PICKUP_POINT_NUMBER = re.compile(r"(?<!\d)\d{4,6}(?!\d)")
 # Floor, apartment, entrance and building, which say nothing about the street.
 _LABELLED = re.compile(
     r"(?:קומה|קומת|דירה|דירת|כניסה|כניסת|בניין|בנין|אגף|מיקוד)\s*[:\-]?\s*"
@@ -239,6 +258,8 @@ def read_address(text: str, places: PlaceIndex) -> AddressReading:
     """Split an address line into its city, street and house number."""
     line = _clean(text)
     po_box = bool(_PO_BOX.search(f" {fold(line)} "))
+    if po_box:
+        line = _PO_BOX_WRITTEN.sub(" ", line)
     line = _COUNTRY.sub("", line)
     line = _LABELLED.sub(" ", line)
     line = _ZIP.sub(" ", line)
@@ -302,9 +323,15 @@ def check_address(
     places: PlaceIndex,
     *,
     home_delivery: bool = True,
+    pickup_point: bool = False,
 ) -> AddressCheck:
-    """What a person should look at in an order's address before it is packed and shipped."""
+    """What a person should look at in an order's address before it is packed and shipped.
+
+    A pickup point order is only checked for naming a point: the office hands one whose
+    address is a home address to customer service (the training video, stage 1)."""
     if not home_delivery:
+        if pickup_point and not _PICKUP_POINT_NUMBER.search(text or ""):
+            return _result(["pickup_point_missing"])
         return AddressCheck(level=AddressLevel.SKIPPED, codes=())
     codes: list[str] = []
     phone_code = phone_problem(phone)
@@ -313,8 +340,6 @@ def check_address(
     if is_placeholder(text):
         return _result(["address_placeholder", *([phone_code] if phone_code else [])])
     reading = read_address(text, places)
-    if reading.po_box:
-        codes.append("address_po_box")
     locality = reading.city
     if locality is None:
         if reading.city_text and is_placeholder(reading.city_text):
@@ -327,19 +352,27 @@ def check_address(
         locality.regional or (places.has_street_lists and not places.has_streets(locality.code))
     )
     street = reading.street
+    # A box next to a street and a house number (or in a locality whose name is the address)
+    # is only more than the courier needs: the office deletes it and sends the order. A box
+    # alone is no address for a courier.
+    box_only = reading.po_box and not (
+        locality is not None and (small or (street is not None and reading.number is not None))
+    )
+    if reading.po_box:
+        codes.insert(0, "address_po_box" if box_only else "address_po_box_extra")
     official: str | None = None
     checked = False
     if street is not None and is_placeholder(street):
         if "address_placeholder" not in codes:
             codes.append("address_placeholder")
     elif street is None:
-        if not small and not reading.po_box:
+        if not small and not box_only:
             codes.append("street_missing")
     else:
-        if reading.number is None and not small and not reading.po_box:
+        if reading.number is None and not small and not box_only:
             codes.append("house_number_missing")
         # A small locality's street lists are seldom whole, and its courier knows it.
-        if locality is not None and not reading.po_box and not small:
+        if locality is not None and not box_only and not small:
             if reading.english:
                 codes.append("address_in_english")
             elif places.has_street_lists:

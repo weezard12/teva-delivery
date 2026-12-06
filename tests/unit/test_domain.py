@@ -117,6 +117,50 @@ def test_a_shared_phone_alone_is_only_for_review() -> None:
     assert all(group.kind is not DuplicateKind.ACCIDENTAL_DUPLICATE for group in groups)
 
 
+DAY = 60 * 24
+
+
+def test_open_orders_of_one_customer_go_to_consolidation_however_far_apart() -> None:
+    # The office searches the customer's phone over the last months: another paid order that
+    # is still open, at any address, goes in the same box (training video, stage 1).
+    groups = find_groups(
+        [
+            facts("1", 0, email=None),
+            facts("2", 40 * DAY, email=None, address="ויצמן 4, חיפה", items=(("1002", 2),)),
+        ]
+    )
+    assert [(group.kind, group.order_ids) for group in groups] == [
+        (DuplicateKind.CONSOLIDATION_CANDIDATE, ("1", "2"))
+    ]
+    assert "ללקוח יש עוד הזמנה פתוחה" in groups[0].reasons
+
+
+def test_the_same_email_is_the_same_customer() -> None:
+    groups = find_groups(
+        [
+            facts("1", 0, phone=None),
+            facts("2", 3 * DAY, phone="0529999999", address="ויצמן 4, חיפה", total="80.00"),
+        ]
+    )
+    assert [group.kind for group in groups] == [DuplicateKind.CONSOLIDATION_CANDIDATE]
+
+
+def test_a_customers_finished_order_does_not_hold_a_new_one() -> None:
+    # Already shipped: nothing to put in the same box, and outside the window it is not shown.
+    groups = find_groups([facts("1", 0, finished=True), facts("2", 30 * DAY, items=(("1002", 1),))])
+    assert groups == []
+
+
+def test_orders_that_share_only_an_address_days_apart_are_intentional() -> None:
+    groups = find_groups(
+        [
+            facts("1", 0, phone="0501111111", email=None),
+            facts("2", 6 * DAY, phone="0502222222", email=None, items=(("1002", 1),)),
+        ]
+    )
+    assert [group.kind for group in groups] == [DuplicateKind.INTENTIONAL_MULTIPLE]
+
+
 def test_line_status_and_quantities() -> None:
     assert line_status(2, 2, 0) is LineStatus.CONFIRMED
     assert line_status(2, 1, 0) is LineStatus.PARTIAL

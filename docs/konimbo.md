@@ -27,27 +27,29 @@ Konimbo has no endpoint that lists a store's status options. A status `PUT` with
 store knows changes the order's state; any other title only adds a line to its history.
 
 - **The stages are the office's lists.** The office packs by going through six lists in
-  Konimbo's admin, in this order, and the warehouse reads the same ones (the store owner's
-  filters, 2026-12-04):
+  Konimbo's admin, and the warehouse reads the same ones (the store owner's filters,
+  2026-12-04). The order is the one the office's training video teaches (stage 1, 2026-12-06):
+  urgent orders first thing in the morning, then home courier, pickup points, self pickup,
+  consolidation, and awaiting inventory last:
 
   | Stage | Status | Shipping method holds | Paid only |
   | --- | --- | --- | --- |
-  | Awaiting inventory (ממתין למלאי) | `ממתין למלאי` | | no |
-  | Consolidation (איחוד הזמנות) | `איחוד הזמנות` | | yes |
   | Urgent and special (מיוחדים דחופים) | `משלוחים דחופים/מיוחדים` | | no |
-  | Pickup points (נקודות איסוף) | `הזמנה חדשה` | `נקודות` | yes |
   | Home courier (שליח עד הבית) | `הזמנה חדשה` | `שליח` | yes |
+  | Pickup points (נקודות איסוף) | `הזמנה חדשה` | `נקודות` | yes |
   | Self pickup (איסוף עצמי) | `הזמנה חדשה` | `איסוף עצמי בתיאום מראש בלבד` | no |
+  | Consolidation (איחוד הזמנות) | `איחוד הזמנות` | | yes |
+  | Awaiting inventory (ממתין למלאי) | `ממתין למלאי` | | no |
 
-  The warehouse queue lists the stages in this order. It sorts consolidation and self-pickup
+  The warehouse queue lists the stages in this order ("next order" too). It sorts consolidation and self-pickup
   by descending order number, urgent orders by phone number, and the other lists by ascending
   order number. The awaiting-inventory filter also shows orders the warehouse placed on hold.
   The queue shows the separate Konimbo counts from the last import that read every configured
   listing. These count store orders in the six stages. Warehouse counts count packing units,
   including local stock holds and duplicate decisions; safe-mode activity stays in that database.
 
-  None of the lists has a date limit. The last three share a status and are told apart by the
-  text the office types in the admin's search box; Konimbo's API has no search, so the service
+  None of the lists has a date limit. Home courier, pickup points and self pickup share a
+  status and are told apart by the text the office types in the admin's search box; Konimbo's API has no search, so the service
   matches that text in the order's shipping method title (case, spacing and final letters
   ignored), and an order goes to the first stage that takes it. Paid means a payment status
   in `paid_statuses` (default `שולם`); an unpaid order of a paid stage is not imported, as the
@@ -80,6 +82,9 @@ store knows changes the order's state; any other title only adds a line to its h
     the next import sees this status.
   - *Awaiting inventory* (`ממתין למלאי`): when an employee reports missing stock and leaves the
     order.
+  - *Customer service* (`status_customer_service`, `בטיפול - שירות לקוחות`): when a person
+    marks an address "contact the customer", with the problem in the comment, as the office
+    does (see [addresses.md](addresses.md)). Empty: nothing is written.
   - *Warehouse note* (`הערת מחסן`): a title that must **not** be one of the store's statuses,
     so appending it only adds a line to the history. Skip reasons and missing items are written
     as its comment.
@@ -167,8 +172,13 @@ by default, limits it to the orders created in the last days):
   rounds, whichever is longer) while the mode is on the screens. The screen then says the
   orders are still being read instead of showing part of them as if they were all.
 - Duplicate orders (same customer, same items, close in time) are grouped and wait for a
-  person to decide; nothing is merged automatically, and a matching phone alone is never
-  enough. A held order is listed with its group (`GET /duplicates`), never among the queue's
+  person to decide; nothing is merged automatically, and a matching phone alone never makes
+  orders duplicates. As the office does before it sends an order (it searches the customer's
+  phone over the last three months), open orders of one customer (the same phone or e-mail,
+  compared in any spelling) are a consolidation candidate however far apart they were placed:
+  they could travel in one box, and they wait for a person's decision. The customer's orders
+  that already left the warehouse do not count. Orders that share only an address are grouped
+  only within 14 days. A held order is listed with its group (`GET /duplicates`), never among the queue's
   items (the queue counts it as `held_duplicates`). A group whose question is gone (one of
   its orders left the warehouse after the group was made, or its orders already share a
   package) is dismissed by the next import, and the order it held goes back to the queue.
@@ -371,8 +381,8 @@ customer's.
   such as the warehouse note, only adds a history line, as in Konimbo.
 - **Cargo.** Like the demo store, it plays Konimbo's Cargo integration: the first status in
   `KONIMBO_MOCK_CARGO_STATUSES` (by default `נשלח ל-Cargo` and `ממתין לאיסוף`) on an order
-  that ships adds a history line by the user `Cargo` with a shipment number from 51000001.
-  The wording of that line is our guess (`docs/open-questions.md`).
+  that ships adds a history line by the user `Cargo` with a shipment number from 51000001,
+  worded as the real line is (`CARGO SHIPMENT ID :<number>`, training video, stage 1).
 - **Limits.** The token must match (`KONIMBO_MOCK_TOKEN`), and 100 requests per ten minutes
   are allowed, with Konimbo's rate headers. A `PUT` takes only `{"order": {"statuses": […]}}`.
   Items have no pictures. The catalog is the demo products with invented stock, a few of

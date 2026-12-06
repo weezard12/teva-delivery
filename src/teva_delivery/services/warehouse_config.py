@@ -35,9 +35,16 @@ from ..persistence.database import Database
 from ..persistence.models import RuntimeSetting
 
 SETTINGS_KEY = "warehouse"
+# A number after one of these words, or the number Konimbo's Cargo integration writes in the
+# history when an order is sent (שידור). The office's screen shows that line as "CARGO SHIPMENT
+# ID :70264606" in a right-to-left table, which is what either "CARGO SHIPMENT ID :70264606" or
+# "70264606: CARGO SHIPMENT ID" looks like there, so both are read (the training video, stage 1).
 DEFAULT_SHIPMENT_PATTERN = (
-    r"(?i)(?:cargo|קארגו|קרגו|משלוח|shipment|tracking|מעקב)\D{0,30}?(\d{6,12})"
+    r"(?i)(?:(?:cargo|קארגו|קרגו|משלוח|shipment|tracking|מעקב)\D{0,30}?"
+    r"|(?<!\d)(?=\d{6,12}\s*[:\-]?\s*cargo\s+shipment))(\d{6,12})"
 )
+# The default until 2026-12-06: settings saved with it take the new one.
+OLD_SHIPMENT_PATTERN = r"(?i)(?:cargo|קארגו|קרגו|משלוח|shipment|tracking|מעקב)\D{0,30}?(\d{6,12})"
 
 
 # Demo mode only, when unset: the status that sends an order to Cargo, and the label printer.
@@ -115,6 +122,9 @@ class WarehouseConfig(BaseModel):
     # ends, or never (the office keeps doing it).
     transmit_on: Literal["claim", "complete", "off"] = "complete"
     status_awaiting_pickup: str = Field(min_length=1, max_length=200)
+    # Where a "contact the customer" mark hands the order to customer service in Konimbo, with
+    # the address problem in the comment. Empty: the mark only holds the package here.
+    status_customer_service: str = Field(default="", max_length=200)
     note_title: str = Field(min_length=1, max_length=200)
     paid_statuses: list[str] = Field(default_factory=list, max_length=20)
     # The stages that take paid orders only: an unpaid order of such a stage is not imported.
@@ -175,6 +185,7 @@ class WarehouseConfig(BaseModel):
         # Written to Konimbo as they are: a stray space would be a name the store lacks.
         "status_preparing",
         "status_transmit",
+        "status_customer_service",
     )
     @classmethod
     def trimmed(cls, value: str) -> str:
@@ -218,6 +229,16 @@ class WarehouseConfig(BaseModel):
             raise ValueError("סטטוס ההכנה לא יכול להיות סטטוס של שלב או של המתנה לאיסוף.")
         if self.status_transmit and self.status_transmit in categories:
             raise ValueError("הסטטוס ששולח ל-Cargo לא יכול להיות סטטוס של שלב.")
+        if self.status_customer_service and self.status_customer_service in {
+            *names,
+            self.status_preparing,
+            self.status_transmit,
+            self.note_title.strip(),
+        }:
+            raise ValueError(
+                "סטטוס שירות הלקוחות צריך להוציא את ההזמנה מהמחסן: הוא לא יכול להיות סטטוס של "
+                "שלב, של אריזה, של משלוח או של הערת מחסן."
+            )
         if self.photo_email and not self.package_photo:
             raise ValueError("שליחת התמונה ללקוח צריכה את צילום החבילה.")
         return self
@@ -270,6 +291,7 @@ class WarehouseConfig(BaseModel):
             or (DEMO_TRANSMIT_STATUS if demo else ""),
             transmit_on=settings.transmit_on,
             status_awaiting_pickup=settings.konimbo_status_awaiting_pickup,
+            status_customer_service=settings.konimbo_status_customer_service,
             note_title=settings.konimbo_note_title,
             paid_statuses=list(split_list(settings.konimbo_paid_statuses)),
             paid_categories=[
@@ -564,6 +586,9 @@ def upgraded(stored: dict[str, Any], defaults: WarehouseConfig) -> dict[str, Any
     """Settings saved before the stages were told apart by the shipping method, brought up to
     date: a value still at its old default takes the new one, and a stage whose status no other
     stage shares keeps taking every order of it (no shipping text), as it did."""
+    if stored and stored.get("shipment_number_pattern") == OLD_SHIPMENT_PATTERN:
+        # Saved with the old default, which missed a number written before "CARGO SHIPMENT".
+        stored = {**stored, "shipment_number_pattern": defaults.shipment_number_pattern}
     if not stored or STAGES_FIELD in stored or "status_regular" not in stored:
         # Nothing saved, saved with the stages, or a few values only (never a whole set of
         # settings from before the stages, which always named the regular statuses).

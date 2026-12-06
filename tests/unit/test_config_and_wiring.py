@@ -24,7 +24,12 @@ from teva_delivery.providers.interpreter import ClaudeInterpreter
 from teva_delivery.providers.konimbo import KonimboClient
 from teva_delivery.providers.printer import PrinterClient
 from teva_delivery.providers.speech import SpeechClient
-from teva_delivery.services.warehouse_config import WarehouseConfig
+from teva_delivery.services.warehouse_config import (
+    DEFAULT_SHIPMENT_PATTERN,
+    OLD_SHIPMENT_PATTERN,
+    WarehouseConfig,
+    upgraded,
+)
 
 LIVE: dict[str, Any] = {
     "mode": "live",
@@ -102,6 +107,43 @@ def test_status_names_must_not_overlap() -> None:
         )
     with pytest.raises(ValidationError):
         WarehouseConfig.model_validate({**base.model_dump(), "shipment_number_pattern": r"\d+"})
+    # Customer service takes the order out of the warehouse: never a status the warehouse uses.
+    assert base.status_customer_service == "בטיפול - שירות לקוחות"
+    for used in (base.status_regular[0], base.status_preparing, base.status_awaiting_pickup):
+        with pytest.raises(ValidationError):
+            WarehouseConfig.model_validate({**base.model_dump(), "status_customer_service": used})
+    assert (
+        WarehouseConfig.model_validate(
+            {**base.model_dump(), "status_customer_service": ""}
+        ).status_customer_service
+        == ""
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "numbers"),
+    [
+        # How Konimbo's Cargo integration writes it, in either order of the right-to-left screen.
+        ("CARGO SHIPMENT ID :70264606", ["70264606"]),
+        ("70264606: CARGO SHIPMENT ID", ["70264606"]),
+        ("70264606 :CARGO SHIPMENT ID", ["70264606"]),
+        ("ההזמנה נשלחה ל-Cargo. מספר משלוח: 123456", ["123456"]),
+        # The invoice line iCount writes is no shipment.
+        ("חשבונית מס קבלה 40123 נוצרה ב-iCount", []),
+        ("הזמנה 70264606 עודכנה", []),
+    ],
+)
+def test_the_shipment_number_is_read_from_the_history_line(line: str, numbers: list[str]) -> None:
+    assert WarehouseConfig.from_settings(settings()).shipment_numbers(line) == numbers
+
+
+def test_settings_saved_with_the_old_shipment_pattern_take_the_new_one() -> None:
+    defaults = WarehouseConfig.from_settings(settings())
+    stored = {**defaults.model_dump(mode="json"), "shipment_number_pattern": OLD_SHIPMENT_PATTERN}
+    assert upgraded(stored, defaults)["shipment_number_pattern"] == DEFAULT_SHIPMENT_PATTERN
+    # A pattern an admin wrote stays theirs.
+    own = {**stored, "shipment_number_pattern": r"(?i)cargo\D*(\d{8})"}
+    assert upgraded(own, defaults)["shipment_number_pattern"] == r"(?i)cargo\D*(\d{8})"
 
 
 def test_live_providers_are_built_only_when_configured(tmp_path: Path) -> None:

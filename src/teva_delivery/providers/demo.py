@@ -135,7 +135,9 @@ ORDERS: tuple[tuple[Any, ...], ...] = (
         "אורי שמש",
         "053-9998877",
         "ori@example.com",
-        "הנביאים 3, ירושלים",
+        # A pickup point: its name, its address and its number at Cargo, as the office's
+        # pickup point orders show them.
+        "קיוסק הנביאים, הנביאים 3, ירושלים 10612",
         "",
         BOX,
         (("1006", 2), ("1010", 1)),
@@ -197,9 +199,9 @@ def _when(moment: datetime) -> str:
 
 
 def cargo_comment(number: int) -> str:
-    """The history comment Konimbo's Cargo integration is expected to write (a guess, see
-    docs/open-questions.md), with a number the default shipment pattern finds."""
-    return f"ההזמנה נשלחה ל-Cargo. מספר משלוח: {number}"
+    """The history line Konimbo's Cargo integration writes when an order is sent (שידור), as the
+    office's order list shows it (the warehouse's training video, stage 1)."""
+    return f"CARGO SHIPMENT ID :{number}"
 
 
 def store_order(

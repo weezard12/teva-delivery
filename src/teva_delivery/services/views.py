@@ -58,6 +58,11 @@ class AddressView(BaseModel):
     approval_outdated: bool = False
     # A person should look: a problem nobody decided on, or a customer to contact.
     attention: bool = False
+    # "Contact the customer" handed the order to customer service in Konimbo: the status it was
+    # moved to (in safe mode the write is kept as a test).
+    handed_to: str | None = None
+    # Customer service moved the order back from this status, which took the mark off.
+    returned_from: str | None = None
 
 
 class LineView(BaseModel):

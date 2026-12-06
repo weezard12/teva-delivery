@@ -14,17 +14,18 @@ class Category(StrEnum):
     SELF_PICKUP = "self_pickup"  # איסוף עצמי
 
 
-# The office's order of the stages, and the default queue order. Orders awaiting inventory
-# never enter the queue.
-STAGE_ORDER = (
-    Category.AWAITING_INVENTORY,
-    Category.CONSOLIDATION,
+# The order the office works through its lists, and so the queue's order (the warehouse's
+# training video, stage 1): urgent and special shipments first thing in the morning, then home
+# courier, pickup points, self pickup and consolidation. Orders awaiting inventory never enter
+# the queue; they are listed last.
+QUEUE_CATEGORIES = (
     Category.URGENT,
-    Category.PICKUP_POINTS,
     Category.REGULAR,
+    Category.PICKUP_POINTS,
     Category.SELF_PICKUP,
+    Category.CONSOLIDATION,
 )
-QUEUE_CATEGORIES = STAGE_ORDER[1:]
+STAGE_ORDER = (*QUEUE_CATEGORIES, Category.AWAITING_INVENTORY)
 
 CATEGORY_LABELS = {
     Category.AWAITING_INVENTORY: "ממתין למלאי",
