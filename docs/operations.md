@@ -54,8 +54,10 @@ code from outside never runs on the local machines. Zoomies starts a fresh runne
 Docker for each job and sets `DOCKER_HOST` to it; the deploy job clears it before it talks to
 the server over SSH. Every Zoomies runner also mounts `/opt/zoomies-cache` from its host, which
 outlives the runners: `.github/shared-cache.sh` points pip's cache there, so the Python jobs
-skip GitHub's cache service. Where the folder is missing or not writable (GitHub's runners,
-forks) the jobs use GitHub's cache as before.
+skip GitHub's cache service, and `.github/cached-build.sh` keeps the speech image's BuildKit
+layers there, so its packages are installed again only when `stt/` or its base image changes.
+Where the folder is missing or not writable (GitHub's runners, forks) the jobs use GitHub's
+cache and a plain `docker build` as before.
 
 The deploy job reaches the Docker server over SSH through Cloudflare Access, like teva-printer,
 writes the `RUNTIME_ENV` secret to `deploy/runtime.env` and runs Compose:

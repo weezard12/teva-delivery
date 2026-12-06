@@ -116,3 +116,66 @@ def test_the_shared_cache_script_falls_back_to_githubs_cache(
     assert output_file.read_text(encoding="utf-8") == f"pip={pip_output}\n"
     expected = f"PIP_CACHE_DIR={shared / 'pip'}\n" if pip_dir else ""
     assert env_file.read_text(encoding="utf-8") == expected
+
+
+FAKE_DOCKER = """#!/usr/bin/env bash
+echo "$*" >> "$DOCKER_LOG"
+case "$1 $2" in
+  "buildx version") ;;
+  "buildx imagetools") echo "sha256:0123" ;;
+  "buildx create") echo "builder-1" ;;
+  "buildx build")
+    for arg in "$@"; do
+      if [[ $arg == type=local,dest=* ]]; then
+        dest=${arg#type=local,dest=}
+        echo '{}' > "${dest%%,*}/index.json"
+      fi
+    done ;;
+esac
+"""
+
+
+def _cached_build(tmp_path: Path, kind: str) -> list[str]:
+    """Runs .github/cached-build.sh for the speech image with a fake docker; returns its calls."""
+    fake = tmp_path / "bin" / "docker"
+    fake.parent.mkdir(exist_ok=True)
+    fake.write_text(FAKE_DOCKER, encoding="utf-8")
+    fake.chmod(0o755)
+    log = tmp_path / "docker.log"
+    log.write_text("", encoding="utf-8")
+    subprocess.run(
+        ["bash", str(ROOT / ".github" / "cached-build.sh"), "stt", "stt"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        env={
+            "PATH": f"{fake.parent}:/usr/bin:/bin",
+            "ZOOMIES_CACHE": str(tmp_path / "shared"),
+            "RUNNER_KIND": kind,
+            "DOCKER_LOG": str(log),
+        },
+    )
+    return log.read_text(encoding="utf-8").splitlines()
+
+
+def test_the_speech_image_build_keeps_its_layers_in_the_shared_cache(tmp_path: Path) -> None:
+    if shutil.which("bash") is None or shutil.which("git") is None:
+        pytest.skip("bash or git is not installed")
+    workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
+    assert "run: bash .github/cached-build.sh stt stt" in _jobs(workflow)["stt"]
+
+    first = [call for call in _cached_build(tmp_path, "self-hosted") if "buildx build" in call]
+    caches = list((tmp_path / "shared" / "buildkit" / "stt").iterdir())
+    assert len(caches) == 1 and caches[0].name.startswith("cache-")
+    assert "--cache-to" in first[0] and "--cache-from" not in first[0]
+
+    second = [call for call in _cached_build(tmp_path, "self-hosted") if "buildx build" in call]
+    assert f"--cache-from type=local,src={caches[0]}" in second[0]
+    assert "--cache-to" not in second[0]
+    assert list((tmp_path / "shared" / "buildkit" / "stt").iterdir()) == caches
+
+
+def test_the_speech_image_build_is_plain_without_the_shared_cache(tmp_path: Path) -> None:
+    if shutil.which("bash") is None:
+        pytest.skip("bash is not installed")
+    assert _cached_build(tmp_path, "github-hosted") == ["build --pull stt"]

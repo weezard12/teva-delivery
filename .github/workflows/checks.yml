@@ -294,7 +294,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: docker build --pull stt
+      # The layers of earlier builds come from the runner's shared folder (.github/cached-build.sh); a plain build
+      # where there is none.
+      - name: Build the image
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: bash .github/cached-build.sh stt stt
 
   deploy:
     name: Deploy to the Docker server
