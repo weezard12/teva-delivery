@@ -52,7 +52,10 @@ The jobs run on the workspace's own runners (Zoomies, label `zoomies-ubuntu`), a
 do. The repository is public, so a pull request from a fork runs on GitHub's runners instead:
 code from outside never runs on the local machines. Zoomies starts a fresh runner with its own
 Docker for each job and sets `DOCKER_HOST` to it; the deploy job clears it before it talks to
-the server over SSH.
+the server over SSH. Every Zoomies runner also mounts `/opt/zoomies-cache` from its host, which
+outlives the runners: `.github/shared-cache.sh` points pip's cache there, so the Python jobs
+skip GitHub's cache service. Where the folder is missing or not writable (GitHub's runners,
+forks) the jobs use GitHub's cache as before.
 
 The deploy job reaches the Docker server over SSH through Cloudflare Access, like teva-printer,
 writes the `RUNTIME_ENV` secret to `deploy/runtime.env` and runs Compose:

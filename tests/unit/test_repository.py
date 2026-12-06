@@ -61,3 +61,58 @@ def test_the_cargo_script_writes_settings_the_service_reads() -> None:
     if shutil.which("bash") is None:
         pytest.skip("bash is not installed")
     subprocess.run(["bash", "-n", str(ROOT / "deploy" / "setup-cargo.sh")], check=True)
+
+
+def _jobs(workflow: str) -> dict[str, str]:
+    """The text of each job of a workflow, by its key."""
+    body = workflow.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def test_every_python_job_uses_the_runners_shared_cache() -> None:
+    """Every Python job offers pip the shared cache first and caches on GitHub only without it."""
+    workflow = (ROOT / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
+    jobs = {name: text for name, text in _jobs(workflow).items() if "actions/setup-python@" in text}
+    assert set(jobs) >= {"verify", "postgres", "storage"}
+    for name, text in jobs.items():
+        step = text.find("run: bash .github/shared-cache.sh pip")
+        assert -1 < step < text.find("actions/setup-python@"), name
+        assert "cache: ${{ steps.shared-cache.outputs.pip }}" in text, name
+        assert "RUNNER_KIND: ${{ runner.environment }}" in text, name
+
+
+@pytest.mark.parametrize(
+    ("kind", "writable", "pip_output", "pip_dir"),
+    [
+        ("self-hosted", True, "", "shared"),
+        ("self-hosted", False, "pip", None),
+        ("github-hosted", True, "pip", None),
+    ],
+)
+def test_the_shared_cache_script_falls_back_to_githubs_cache(
+    tmp_path: Path, kind: str, writable: bool, pip_output: str, pip_dir: str | None
+) -> None:
+    if shutil.which("bash") is None:
+        pytest.skip("bash is not installed")
+    shared = tmp_path / "shared"
+    if not writable:
+        shared.write_text("a file where the folder should be", encoding="utf-8")
+    env_file, output_file = tmp_path / "env", tmp_path / "output"
+    env_file.touch()
+    output_file.touch()
+    subprocess.run(
+        ["bash", str(ROOT / ".github" / "shared-cache.sh"), "pip"],
+        check=True,
+        capture_output=True,
+        env={
+            "PATH": "/usr/bin:/bin",
+            "ZOOMIES_CACHE": str(shared),
+            "RUNNER_KIND": kind,
+            "GITHUB_ENV": str(env_file),
+            "GITHUB_OUTPUT": str(output_file),
+        },
+    )
+    assert output_file.read_text(encoding="utf-8") == f"pip={pip_output}\n"
+    expected = f"PIP_CACHE_DIR={shared / 'pip'}\n" if pip_dir else ""
+    assert env_file.read_text(encoding="utf-8") == expected
