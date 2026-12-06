@@ -23,6 +23,7 @@ import httpx
 
 from ..domain.errors import ProviderError
 from ..domain.ports import CreatedShipment, PostalAddress, ShipmentRequest, ShipmentStatus
+from ..domain.text import storable
 
 logger = logging.getLogger("teva_delivery.cargo")
 
@@ -142,7 +143,7 @@ class CargoClient:
             external_id=str(data["shipment_id"]),
             status_code=None,
             status_text=None,
-            line_text=str(data["line_text"])[:200] if data.get("line_text") else None,
+            line_text=storable(str(data["line_text"]))[:200] if data.get("line_text") else None,
         )
 
     def get_status(self, external_id: str, customer_code: int) -> ShipmentStatus:
@@ -158,7 +159,7 @@ class CargoClient:
         code = data.get("status_code")
         return ShipmentStatus(
             code=int(code) if isinstance(code, int | str) and str(code).isdigit() else None,
-            text=str(data["status_text"])[:200] if data.get("status_text") else None,
+            text=storable(str(data["status_text"]))[:200] if data.get("status_text") else None,
         )
 
     def label_url(self, external_id: str) -> str:

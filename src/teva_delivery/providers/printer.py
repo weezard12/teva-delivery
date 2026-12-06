@@ -72,7 +72,8 @@ class PrinterClient:
             raise ProviderError("print_outcome_unknown", sent=True) from None
         status = response.status_code
         if status != 202:
-            # teva-printer answers 4xx, 502 and 503 before it hands anything to CUPS.
+            # teva-printer answers 4xx, 502 and 503 before it hands anything to CUPS, except
+            # a 502 that says the outcome is unknown.
             code = _failure(status, _detail(response))
             raise ProviderError(code, retryable=status == 503, sent=code == "print_outcome_unknown")
         try:
@@ -122,14 +123,29 @@ def _detail(response: httpx.Response) -> str | None:
 
 # teva-printer's codes for a label it could not get from Cargo.
 LABEL_CODES = frozenset(
-    {"cargo_label_not_found", "cargo_link_invalid", "cargo_unavailable", "pdf_too_large"}
+    {
+        "cargo_label_not_found",
+        "cargo_link_invalid",
+        "cargo_label_invalid",
+        "cargo_unavailable",
+        "pdf_too_large",
+    }
 )
+# teva-printer's codes for a label it could not turn into a print job: nothing reached the
+# printer's queue.
+RENDER_CODES = frozenset({"render_failed", "unsupported_language", "label_too_large"})
 
 
 def _failure(status: int, detail: str | None) -> str:
-    """What a refused print means here. Only a 5xx other than 502 and 503 may have printed."""
+    """What a refused print means here. teva-printer says when the job may have reached the
+    printer's queue (``print_outcome_unknown``, answered with 502 when handing it to CUPS
+    failed or timed out); otherwise only a 5xx other than 502 and 503 may have printed."""
+    if detail == "print_outcome_unknown":
+        return "print_outcome_unknown"
     if detail in LABEL_CODES:
         return "label_unavailable"
+    if detail in RENDER_CODES:
+        return "print_failed"
     if status == 401:
         return "invalid_session" if detail == "invalid_session" else "printer_not_configured"
     if status == 403:

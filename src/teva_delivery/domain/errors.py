@@ -57,6 +57,10 @@ MESSAGES: dict[str, tuple[int, str]] = {
         409,
         "אי אפשר לאחד הזמנות שכבר נארזו, נשלחו או נפתחו אצל עובד אחר.",
     ),
+    "duplicate_shares_package": (
+        409,
+        "ההזמנה נארזת יחד עם הזמנה אחרת שלא סומנה ככפולה. סמנו את שתיהן, או השאירו אותן נפרדות.",
+    ),
     # Shipping addresses.
     "address_contact_customer": (
         409,

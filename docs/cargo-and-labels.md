@@ -128,7 +128,11 @@ settings screen. No customer code.
    employee's own workspace session, so the printer records who printed. teva-printer fetches
    the PDF from Cargo itself.
 4. The print is recorded as *uncertain* before it is sent. Accepted becomes *accepted*; a
-   clear refusal becomes *failed*; a lost answer stays *uncertain*.
+   clear refusal becomes *failed*; a lost answer stays *uncertain*, and so does teva-printer's
+   `502 print_outcome_unknown` (handing the job to CUPS failed or timed out, so it may be
+   printing). A label teva-printer could not get from Cargo is `label_unavailable`; one it
+   could not render (`render_failed`, `unsupported_language`, `label_too_large`) is
+   `print_failed`.
 
 Rules:
 

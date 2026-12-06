@@ -75,6 +75,47 @@ def test_parse_order_keeps_what_the_warehouse_needs() -> None:
     assert "never read" not in repr(parsed)
 
 
+def test_characters_no_database_stores_are_dropped_and_the_rest_is_kept() -> None:
+    """A NUL (which PostgreSQL refuses) or half an emoji (which no database stores) in one
+    order kept it out at every import, and kept every import from finishing."""
+    entry = order(
+        name="דנה\x00 כהן",
+        note="לעטוף \ud83c כמתנה \U0001f381\nבבקשה",
+        address="הרצל\x0712",
+        statuses=[
+            {
+                "status_option_title": "הזמנה\x00 חדשה",
+                "username": "משרד\x1f",
+                "comment": "הערה\x00 \ud83d",
+                "created_at": "2026-11-25T09:30:00+02:00",
+            }
+        ],
+    )
+    entry["items"][0]["title"] = "סבון\x00 זית"
+    entry["upgrades"][0]["title"] = "אריזת\x00 מתנה"
+    parsed = parse_order(json.loads(json.dumps(entry)))
+    assert parsed.customer_name == "דנה כהן"
+    # Line breaks and whole emoji stay; the broken one is shown as broken.
+    assert parsed.note == "לעטוף \ufffd כמתנה \U0001f381\nבבקשה"
+    assert parsed.address == "הרצל12"
+    assert parsed.statuses[0].title == "הזמנה חדשה"
+    assert parsed.statuses[0].username == "משרד"
+    assert parsed.statuses[0].comment == "הערה \ufffd"
+    assert parsed.lines[0].title == "סבון זית"
+    assert parsed.lines[2].title == "תוספות: אריזת מתנה"
+    texts = [
+        parsed.customer_name,
+        parsed.note,
+        parsed.address,
+        *(line.title for line in parsed.lines),
+        *(line.key for line in parsed.lines),
+    ]
+    for text in texts:
+        assert text is not None
+        text.encode()  # a lone surrogate would raise here
+        assert "\x00" not in text
+
+
 def test_parse_order_refuses_an_order_without_id() -> None:
     with pytest.raises(ProviderError):
         parse_order({"created_at": "2026-11-25T09:30:00Z"})

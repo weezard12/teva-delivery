@@ -106,6 +106,14 @@ def _queue_order() -> tuple[ColumnElement[Any], ...]:
     )
 
 
+def _lock_in_order(session: Session, *ids: int | None) -> None:
+    """Lock the order being left and the one being taken in one order, by ID, so two packers
+    taking each other's orders at the same moment never deadlock on PostgreSQL: one waits,
+    then hears that the order is taken."""
+    for fulfillment_id in sorted({value for value in ids if value is not None}):
+        session.get(Fulfillment, fulfillment_id, with_for_update=True)
+
+
 def unfinished(fulfillment: Fulfillment) -> str | None:
     """What is still to be packed, in words, or None when every product is in the box and
     every packing note is done."""
@@ -192,14 +200,25 @@ class Work:
         return WorkView(fulfillment=view, position=position)
 
     def _ready_count(self, session: Session, category: Category | None, batch: list[int]) -> int:
+        """How many orders "next" can still give, by its own rules: paused orders only in a
+        batch (elsewhere a person resumes them from the queue), none waiting for the customer
+        about the address, and during a trial of normal mode only the trial's packages.
+        Counting more would show orders waiting while "next" answers that none are left."""
+        states = (
+            [FulfillmentState.READY, FulfillmentState.PAUSED] if batch else [FulfillmentState.READY]
+        )
         query = select(func.count(Fulfillment.id)).where(
-            Fulfillment.state.in_([FulfillmentState.READY, FulfillmentState.PAUSED]),
+            Fulfillment.state.in_(states),
             Fulfillment.orders.any(Order.in_scope.is_(True)),
+            ~HELD_FOR_CUSTOMER,
         )
         if batch:
             query = query.where(Fulfillment.id.in_(batch))
         elif category is not None:
             query = query.where(Fulfillment.category == category)
+        on_trial = trial.packages(self.context, session)
+        if on_trial is not None:
+            query = query.where(Fulfillment.id.in_(on_trial))
         return int(session.scalar(query) or 0)
 
     # Opening and leaving.
@@ -214,6 +233,7 @@ class Work:
         context = self.context
         with context.db.session(write=True) as session:
             row = self._session_of(session, actor)
+            _lock_in_order(session, fulfillment_id, row.current_id)
             fulfillment = get_fulfillment(session, fulfillment_id, lock=True)
             self._move_to(session, actor, row, fulfillment)
             return self._view(session, actor, row, fulfillment)
@@ -323,21 +343,38 @@ class Work:
         context = self.context
         with context.db.session(write=True) as session:
             row = self._session_of(session, actor)
+            # The order being left is locked before any candidate: candidates are only ever
+            # taken with SKIP LOCKED, so this is the one lock "next" waits for, and two
+            # requests (or a request and the import) never wait for each other in a circle.
+            current = (
+                session.get(Fulfillment, row.current_id, with_for_update=True)
+                if row.current_id is not None
+                else None
+            )
             self._require_finished(session, actor, row)
             candidate = self._next_candidate(session, actor, row)
-            if candidate is None:
-                if row.current_id is not None:
-                    current = session.get(Fulfillment, row.current_id, with_for_update=True)
-                    if current is not None:
-                        self._leave(session, actor, current)
-                        row.history = [
-                            *[entry for entry in row.history if entry != row.current_id],
-                            row.current_id,
-                        ][-HISTORY_LIMIT:]
-                    row.current_id = None
-                raise ServiceError("no_next_order")
-            self._move_to(session, actor, row, candidate)
-            return self._view(session, actor, row, candidate)
+            if candidate is not None:
+                self._move_to(session, actor, row, candidate)
+                return self._view(session, actor, row, candidate)
+            if (
+                current is not None
+                and current.state == FulfillmentState.PACKING
+                and current.assigned_to == actor.id
+            ):
+                # Only an order with something reported missing gets here (anything else
+                # unfinished was refused above). The packer was told it goes to wait for
+                # stock on "next": it does, even when no other order is left, and that is
+                # kept although the answer below is an error.
+                self._leave(session, actor, current)
+                row.history = [
+                    *[entry for entry in row.history if entry != current.id],
+                    current.id,
+                ][-HISTORY_LIMIT:]
+                row.current_id = None
+                row.updated_at = context.now()
+        # A packed order stays on the screen (its label may still be printed); the error is
+        # raised after the unit of work, so what was left above is committed.
+        raise ServiceError("no_next_order")
 
     def _next_candidate(
         self, session: Session, actor: Principal, row: WorkSession
@@ -405,6 +442,7 @@ class Work:
             history = list(row.history)
             while history:
                 fulfillment_id = history.pop()
+                _lock_in_order(session, fulfillment_id, row.current_id)
                 fulfillment = session.get(Fulfillment, fulfillment_id, with_for_update=True)
                 if fulfillment is None or fulfillment.state == FulfillmentState.CANCELLED:
                     continue

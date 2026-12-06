@@ -56,15 +56,23 @@ REVIEW (duplicate or unverified payment) ─person decides─▶ READY or CANCEL
 
 A package a duplicate group holds is shown with its group, apart from the packing queue; the
 import dismisses a group once one of its orders went its own way, and lets go of what it held.
+Orders put in one box are led by the package of the most urgent stage, with its way of leaving
+(a self-pickup order sent with a home delivery leaves by courier). One order of a box cannot be
+marked a duplicate without the others (`duplicate_shares_package`).
 
 "Next" never leaves an order half packed: while the packer holds an order, it is refused until
 every product and packing note is marked and the order is completed, so nothing is left out of
 a box and no packed order misses its awaiting pickup status (`order_not_finished`, which says
 what is left, and `order_not_completed`). Pausing, skipping with a reason or reporting
-something missing still leaves it. "Previous" may also leave an order nothing was marked in yet.
+something missing still leaves it, also when no order is left to go to (the order still goes
+to wait for stock, and the answer is `no_next_order`). "Previous" may also leave an order
+nothing was marked in yet. The count of orders waiting is what "next" can still give.
 
-Progress is an event log (`packing_events`), so undo is "reverse the last confirmation" and
-the history of every order is kept.
+Progress is an event log (`packing_events`), so undo is "reverse the last confirmation" whose
+effect is still there: one already taken back by its own button, or settled since (stock
+arrived, the product was removed in Konimbo), is passed over. The history of every order is
+kept. An order the office changes in Konimbo while it is packed, or while it waits with
+products in its box, is flagged (`store_order_changed`).
 
 ## Never twice, never the wrong order
 
