@@ -24,6 +24,22 @@ set it (`transmit_on`):
 - Until it is set, nothing is sent to Cargo by the service, and a shipment number can be
   linked by hand.
 
+## Where a packed self-pickup order goes
+
+The training video (stage 2, 2026-12-06) moves the packed orders of a batch to awaiting pickup
+(`ממתין לאיסוף`) and does not show self pickup. Konimbo's admin menu has a separate list,
+"ממתין לאיסוף עצמי", so a packed self-pickup order gets `status_awaiting_self_pickup`
+(default `ממתין לאיסוף עצמי`) and waits for the customer apart from the boxes waiting for
+Cargo. Asked on 2026-12-06 whether that list is a status of its own. If it is only a view of
+awaiting pickup, leave the setting empty: every packed order then gets awaiting pickup.
+
+## An order sent to Cargo that goes to awaiting inventory
+
+In the training video (stage 2) the order that went to awaiting inventory had already been
+sent to Cargo (שידור comes before packing), and the office did not touch its shipment. The
+service does the same: the shipment stays, and its label is printed when the order is packed
+later. Asked on 2026-12-06 whether the office cancels such a shipment in Cargo.
+
 ## Where Konimbo shows the Cargo shipment number
 
 Seen in the training video (2026-12-06): after שידור the order's last history line shows

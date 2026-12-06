@@ -390,6 +390,7 @@ class Completion:
 
         orders = fulfillment.orders
         jobs = {job.order_id: job for job in jobs_with(session, fulfillment.id, PURPOSE_PICKUP)}
+        title = config.pickup_status(self.needs_shipment(fulfillment))
         started = False
         for order in orders:
             if order.id in jobs:
@@ -407,7 +408,7 @@ class Completion:
                 fulfillment,
                 order.id,
                 purpose=PURPOSE_PICKUP,
-                title=config.status_awaiting_pickup,
+                title=title,
                 comment=comment,
                 key=f"pickup:{fulfillment.id}:{order.id}",
                 actor=fulfillment.packed_by or SYSTEM_ACTOR,
@@ -511,12 +512,15 @@ class Completion:
         self, session: Session, fulfillment: Fulfillment, config: WarehouseConfig
     ) -> StepView:
         pickup = jobs_with(session, fulfillment.id, PURPOSE_PICKUP)
+        title = config.pickup_status(self.needs_shipment(fulfillment))
         if not pickup:
             return StepView(
                 key="store_status",
                 state="waiting",
-                message=f"יעודכן ל{config.status_awaiting_pickup} בסיום",
+                message=f"יעודכן ל{title} בסיום",
             )
+        # What was written, also after the settings changed.
+        title = str(pickup[-1].payload.get("title") or title)
         states = {JobState(job.state) for job in pickup}
         dry = any(job.dry_run for job in pickup)
         if states == {JobState.SUCCEEDED}:
@@ -529,7 +533,7 @@ class Completion:
                     if dry and self.context.read_only
                     else "מצב בדיקה: העדכון לקונימבו נרשם ולא נשלח"
                     if dry
-                    else f"עודכן בקונימבו ל{config.status_awaiting_pickup}"
+                    else f"עודכן בקונימבו ל{title}"
                 ),
             )
         failed = [job for job in pickup if job.state in (JobState.FAILED, JobState.UNCERTAIN)]

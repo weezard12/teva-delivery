@@ -122,6 +122,9 @@ class WarehouseConfig(BaseModel):
     # ends, or never (the office keeps doing it).
     transmit_on: Literal["claim", "complete", "off"] = "complete"
     status_awaiting_pickup: str = Field(min_length=1, max_length=200)
+    # What a packed order with no courier (self pickup) gets instead: it waits for the
+    # customer, not for Cargo. Empty: the awaiting pickup status, as for every order.
+    status_awaiting_self_pickup: str = Field(default="", max_length=200)
     # Where a "contact the customer" mark hands the order to customer service in Konimbo, with
     # the address problem in the comment. Empty: the mark only holds the package here.
     status_customer_service: str = Field(default="", max_length=200)
@@ -185,6 +188,7 @@ class WarehouseConfig(BaseModel):
         # Written to Konimbo as they are: a stray space would be a name the store lacks.
         "status_preparing",
         "status_transmit",
+        "status_awaiting_self_pickup",
         "status_customer_service",
     )
     @classmethod
@@ -229,8 +233,19 @@ class WarehouseConfig(BaseModel):
             raise ValueError("סטטוס ההכנה לא יכול להיות סטטוס של שלב או של המתנה לאיסוף.")
         if self.status_transmit and self.status_transmit in categories:
             raise ValueError("הסטטוס ששולח ל-Cargo לא יכול להיות סטטוס של שלב.")
+        if self.status_awaiting_self_pickup and self.status_awaiting_self_pickup in {
+            *categories,
+            self.status_preparing,
+            self.status_transmit,
+            self.note_title.strip(),
+        }:
+            raise ValueError(
+                "סטטוס ההמתנה לאיסוף עצמי נכתב כשהאריזה הסתיימה: הוא לא יכול להיות סטטוס של שלב, "
+                "של אריזה, של משלוח או של הערת מחסן."
+            )
         if self.status_customer_service and self.status_customer_service in {
             *names,
+            self.status_awaiting_self_pickup,
             self.status_preparing,
             self.status_transmit,
             self.note_title.strip(),
@@ -291,6 +306,7 @@ class WarehouseConfig(BaseModel):
             or (DEMO_TRANSMIT_STATUS if demo else ""),
             transmit_on=settings.transmit_on,
             status_awaiting_pickup=settings.konimbo_status_awaiting_pickup,
+            status_awaiting_self_pickup=settings.konimbo_status_awaiting_self_pickup,
             status_customer_service=settings.konimbo_status_customer_service,
             note_title=settings.konimbo_note_title,
             paid_statuses=list(split_list(settings.konimbo_paid_statuses)),
@@ -367,6 +383,13 @@ class WarehouseConfig(BaseModel):
                 read.add(extra)
                 result.append(Listing(extra, own=True))
         return tuple(result)
+
+    def pickup_status(self, courier: bool) -> str:
+        """The status a packed order gets: waiting for Cargo's courier, or, with no courier
+        (self pickup), the status of its own when one is set."""
+        if not courier and self.status_awaiting_self_pickup:
+            return self.status_awaiting_self_pickup
+        return self.status_awaiting_pickup
 
     @property
     def transmits_at_pickup(self) -> bool:
