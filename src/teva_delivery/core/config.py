@@ -464,6 +464,18 @@ class Settings(BaseSettings):
         return missing
 
     @property
+    def cargo_send_missing(self) -> list[str]:
+        """What the server still needs before the website may send orders to Cargo itself (the
+        ``cargo`` source): the token, the switch that lets it create shipments, a customer code
+        and the sender's address. Empty: the settings screen may choose it."""
+        missing: list[str] = []
+        if not self.cargo_token.get_secret_value():
+            missing.append("TEVA_CARGO_TOKEN")
+        if not self.cargo_writes:
+            missing.append("TEVA_CARGO_WRITES")
+        return missing + self.cargo_create_missing
+
+    @property
     def cargo_sender_complete(self) -> bool:
         return all(
             (

@@ -24,10 +24,11 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..domain.addresses import parse_address
+from ..domain.addresses import Address, parse_address
 from ..domain.enums import (
     LIVE_SHIPMENT_STATES,
     USABLE_SHIPMENT_STATES,
+    AddressLevel,
     FulfillmentState,
     JobKind,
     JobState,
@@ -39,7 +40,7 @@ from ..domain.enums import (
 from ..domain.errors import ProviderError, ServiceError
 from ..domain.identity import SYSTEM_ACTOR, Principal
 from ..domain.ports import PostalAddress, ShipmentRequest, ShipmentStatus
-from ..persistence.models import Fulfillment, Job, Shipment
+from ..persistence.models import Fulfillment, Job, Order, Shipment
 from . import trial
 from .addresses import require_address_clear
 from .completion import Completion, latest_shipment, primary_order, store_numbers
@@ -54,6 +55,27 @@ _SHIPMENT_NUMBER = re.compile(r"\d{4,12}")
 DELIVERED = 3
 CANCELLED = 8
 MAX_NOTES = 400
+# An entrance written in the address ("כניסה ב"): the courier reads it in the notes.
+_ENTRANCE = re.compile(r"(?:כניסה|כניסת)\s*[:\-]?\s*([0-9]{1,3}|[א-ת])(?![0-9א-ת])")
+
+
+def cargo_address(order: Order) -> Address | None:
+    """The address as the office writes it for Cargo before שידור (the training video, stage 1):
+    the street, the house number and the city, with nothing else, because Cargo reads free text
+    by itself and misreads it. The address check's reading gives the official city and street
+    without a post office box, a zip code or "ישראל"; an address it could not read whole is sent
+    as Konimbo has it."""
+    written = parse_address(order.address)
+    check = order.address_check or {}
+    city, street, number = check.get("city"), check.get("street"), check.get("number")
+    if order.address_level == AddressLevel.PROBLEM or not (city and street and number):
+        return written
+    return Address(
+        street=f"{street} {number}",
+        city=city,
+        floor=written.floor if written else "",
+        apartment=written.apartment if written else "",
+    )
 
 
 def request_shipment(
@@ -137,13 +159,16 @@ class Shipments:
         if not settings.cargo_sender_complete:
             raise ServiceError("cargo_sender_incomplete")
         order = primary_order(fulfillment)
-        address = parse_address(order.address)
+        address = cargo_address(order)
         if address is None:
             raise ServiceError("address_incomplete")
         if not order.phone:
             raise ServiceError("phone_missing")
         name = order.customer_name or "לקוח"
         delivery = [note.text for note in fulfillment.notes if note.kind == NoteKind.DELIVERY]
+        entrance = _ENTRANCE.search(order.address or "")
+        if entrance:
+            delivery.insert(0, f"כניסה {entrance.group(1)}")
         references = [f"הזמנה {item.id}" for item in fulfillment.orders]
         notes = " | ".join([*delivery, ", ".join(references)])[:MAX_NOTES]
         total = sum((item.total_price or Decimal(0) for item in fulfillment.orders), Decimal(0))
