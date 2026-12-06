@@ -167,6 +167,21 @@ by default, limits it to the orders created in the last days):
   moved there, so they are read only as far back as the oldest order the warehouse is working
   on, and not at all when it works on none.
 - A failed payment keeps an order out of the queue.
+- An order whose Konimbo history shows it waited for pickup once (`status_awaiting_pickup` or
+  `status_awaiting_self_pickup`, so its box was packed and handed over) and that comes into a
+  packing list, new or back after it left, carries the warning `store_packed_before` on the
+  queue and the packing screen. The office closes shipped orders with a bulk update whose
+  first choice is "new order", and a slip there returns every shipped order of the list
+  (the warehouse's training video, stage 3), so such an order is most likely there by
+  mistake. It is not held: the office may send an order again on purpose. An order the
+  warehouse packed here is never packed again by an import (its package is completed).
+- Payment, as the office handles it (the training videos on partial credit and bank
+  transfers): an order whose online payment did not complete, or that waits for a bank
+  transfer, has a payment status other than `שולם` (`אשראי - חלקי` and the like) and is
+  outside the paid stages. Customer service checks it (with the card processor, or against
+  the bank), sets its payment to `שולם` by hand, and it then comes in as a new order.
+  Stages without a payment filter (urgent, self pickup) can bring an unpaid order; the packing
+  screen shows its payment status in red.
 - Safe mode and normal mode keep a copy of the orders each, and only the one on the screens
   imports. A mode that takes over the screens uses, for its first import, the stage listings
   the other mode read in the last five minutes (`services/readings.py`) instead of asking
@@ -232,7 +247,10 @@ store, in any mode, and packing never changes the stock.
   order, and only then, and lets customers order only what is in stock (the store owner's
   account, 2026-12-01; the API documentation does not say). So the stock is what is left to
   sell: every open order is already taken off it, and the screen shows it as Konimbo gives
-  it. A product is sold out when its stock, or one of its variants' stock, is at zero or
+  it. The exception is an order whose payment did not complete online (a bank transfer, a
+  card payment the processor did not report back): Konimbo did not take it off, and the
+  office lowers each product's stock by hand when it marks the order paid (the training
+  video on bank transfers), so until then the stock shows those units as still for sale. A product is sold out when its stock, or one of its variants' stock, is at zero or
   below; sold-out products come first, then those whose orders wait for stock or that packers
   could not find.
 

@@ -33,6 +33,19 @@ The training video (stage 2, 2026-12-06) moves the packed orders of a batch to a
 Cargo. Asked on 2026-12-06 whether that list is a status of its own. If it is only a view of
 awaiting pickup, leave the setting empty: every packed order then gets awaiting pickup.
 
+## Closing orders and the customer's emails
+
+In the training video (stage 3, 2026-12-06) the office closes orders once the courier took
+them: it ticks the awaiting pickup list and moves it with Konimbo's bulk update to `סגורה`,
+choosing an email template ("נשלח ללקוח - שליח", "נשלח ללקוח - נקודות איסוף") so the customer
+is told the package is on its way. The bulk update's first choice is `הזמנה חדשה`, and the
+trainer warns that a slip there returns every shipped order to the lists; the import flags
+such an order (`store_packed_before`). The service does not close orders: it cannot tell when
+the courier took a box (Cargo's status call needs the customer code), and Konimbo's documented
+API has no call that sends an email template. For the same reason the service's
+`ממתין לאיסוף עצמי` sends no email of its own; whether the office sends the template of that
+name by hand is asked on 2026-12-06.
+
 ## An order sent to Cargo that goes to awaiting inventory
 
 In the training video (stage 2) the order that went to awaiting inventory had already been

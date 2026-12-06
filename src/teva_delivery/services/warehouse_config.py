@@ -31,6 +31,7 @@ from ..domain.enums import Category, ShippingProfile
 from ..domain.errors import ServiceError
 from ..domain.hebrew.text import normalize
 from ..domain.media import DEFAULT_BODY, DEFAULT_SUBJECT
+from ..domain.ports import StoreOrder
 from ..persistence.database import Database
 from ..persistence.models import RuntimeSetting
 
@@ -390,6 +391,24 @@ class WarehouseConfig(BaseModel):
         if not courier and self.status_awaiting_self_pickup:
             return self.status_awaiting_self_pickup
         return self.status_awaiting_pickup
+
+    @property
+    def packed_statuses(self) -> frozenset[str]:
+        """Statuses an order gets in Konimbo once its box is packed: waiting for the courier,
+        or for the customer at self pickup. The office closes orders from these lists."""
+        return frozenset(
+            status
+            for status in (self.status_awaiting_pickup, self.status_awaiting_self_pickup)
+            if status
+        )
+
+    def packed_before(self, order: StoreOrder) -> bool:
+        """Whether the order's Konimbo history says its box was packed once already. Such an
+        order back in a packing list is most likely there by mistake: the office's bulk update
+        offers "new order" first, and closing a list with it returns every shipped order to
+        the lists (the warehouse's training video, stage 3)."""
+        packed = self.packed_statuses
+        return any(status.title.strip() in packed for status in order.statuses)
 
     @property
     def transmits_at_pickup(self) -> bool:
